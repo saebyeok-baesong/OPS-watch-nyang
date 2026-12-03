@@ -1,6 +1,6 @@
 """증분 임베딩(Incremental Ingestion).
 
-documents 테이블의 (doc_id, chunk_hash) 행이 매니페스트 역할을 한다. 다음 수집 때 이 행들과 비교한다.
+inf_document 테이블의 (doc_id, chunk_hash) 행이 매니페스트 역할을 한다. 다음 수집 때 이 행들과 비교한다.
 
 - 청크 해시와 메타데이터가 같으면: 아무것도 하지 않는다(임베딩 0회)
 - 본문 일부가 바뀌면: 새로 생긴 청크만 임베딩하고, 사라진 청크 행만 지운다
@@ -17,7 +17,7 @@ from redis import Redis
 from app.rag.chunker import chunk_text
 from app.rag.embedder import CachedEmbedder
 
-# migrations/incident/versions/0001_initial.py의 documents.embedding vector(384)
+# migrations/incident/versions/0001_initial.py의 documents.embedding(0002에서 inf_document로 이름 변경) vector(384)
 EMBEDDING_DIM = 384
 
 
@@ -64,7 +64,7 @@ def to_pgvector(vec: list[float]) -> str:
 class IncrementalIngestor:
     def __init__(self, db: ConnectionPool, embedder: CachedEmbedder, redis: Redis):
         if embedder.dim != EMBEDDING_DIM:
-            raise ValueError(f"임베딩 차원 {embedder.dim}이 documents.embedding({EMBEDDING_DIM})과 다르다. 마이그레이션이 필요하다")
+            raise ValueError(f"임베딩 차원 {embedder.dim}이 inf_document.embedding({EMBEDDING_DIM})과 다르다. 마이그레이션이 필요하다")
         self.db = db
         self.embedder = embedder
         self.redis = redis
@@ -77,7 +77,7 @@ class IncrementalIngestor:
                 meta = doc.metadata()
                 chunk_map = {_sha(c): c for c in chunk_text(doc.text)}  # 같은 문서 안 중복 청크 제거
                 rows = conn.execute(
-                    "SELECT chunk_hash, service, category, doc_type, updated_at, embed_model FROM documents WHERE doc_id = %s",
+                    "SELECT chunk_hash, service, category, doc_type, updated_at, embed_model FROM inf_document WHERE doc_id = %s",
                     (doc.doc_id,),
                 ).fetchall()
                 current = {r["chunk_hash"] for r in rows if r["embed_model"] == model}
@@ -92,10 +92,10 @@ class IncrementalIngestor:
                 to_delete = {r["chunk_hash"] for r in rows} - set(to_keep)
 
                 if to_delete:
-                    conn.execute("DELETE FROM documents WHERE doc_id = %s AND chunk_hash = ANY(%s)", (doc.doc_id, list(to_delete)))
+                    conn.execute("DELETE FROM inf_document WHERE doc_id = %s AND chunk_hash = ANY(%s)", (doc.doc_id, list(to_delete)))
                 if to_keep:
                     conn.execute(
-                        """UPDATE documents SET service = %(service)s, category = %(category)s, doc_type = %(doc_type)s,
+                        """UPDATE inf_document SET service = %(service)s, category = %(category)s, doc_type = %(doc_type)s,
                              updated_at = %(updated_at)s WHERE doc_id = %(doc_id)s""",
                         {**meta, "doc_id": doc.doc_id},
                     )
@@ -103,7 +103,7 @@ class IncrementalIngestor:
                     vectors = self.embedder.embed([chunk_map[h] for h in to_embed])
                     with conn.cursor() as cur:
                         cur.executemany(
-                            """INSERT INTO documents (doc_id, chunk_hash, content, service, category, doc_type, updated_at,
+                            """INSERT INTO inf_document (doc_id, chunk_hash, content, service, category, doc_type, updated_at,
                                  embed_model, embedding)
                                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::vector)""",
                             [(doc.doc_id, h, chunk_map[h], meta["service"], meta["category"], meta["doc_type"],
@@ -123,5 +123,5 @@ class IncrementalIngestor:
 
     def delete_document(self, doc_id: str) -> None:
         with self.db.connection() as conn:
-            conn.execute("DELETE FROM documents WHERE doc_id = %s", (doc_id,))
+            conn.execute("DELETE FROM inf_document WHERE doc_id = %s", (doc_id,))
         self.redis.incr("rag:version")
