@@ -25,7 +25,7 @@ class Settings(BaseSettings):
     database_url: str = "postgresql://ops:ops@localhost:55432/incident"
     security_database_url: str = "postgresql://ops:ops@localhost:55432/security"
 
-    # 임베딩. documents.embedding이 vector(384)라서 모델을 바꾸면 마이그레이션이 필요하다
+    # 임베딩. inf_document.embedding이 vector(384)라서 모델을 바꾸면 마이그레이션이 필요하다
     embedding_provider: str = "fastembed"  # fastembed | hash(테스트용)
     embedding_model: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 

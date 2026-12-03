@@ -10,7 +10,8 @@ from psycopg_pool import ConnectionPool
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATIONS = {"incident": ROOT / "migrations" / "incident", "security": ROOT / "migrations" / "security"}
 # checkpoint_migrations는 버전 기록이라 비우지 않는다
-INCIDENT_TABLES = ("llm_calls", "actions", "documents", "incidents", "checkpoints", "checkpoint_blobs", "checkpoint_writes")
+INCIDENT_TABLES = ("llm_calls", "inf_action_click", "inf_action", "inf_document", "inf_report", "inf_incident_info", "inf_operator",
+                   "checkpoints", "checkpoint_blobs", "checkpoint_writes")
 SECURITY_TABLES = ("security_reports", "security_scan_objects", "security_findings", "security_runs")
 
 
