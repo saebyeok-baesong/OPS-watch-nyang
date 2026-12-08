@@ -88,6 +88,23 @@ def test_client_failure_does_not_raise():
     assert DiscordClient("t", http).post("C1", {"content": "x"}) == ""
 
 
+def test_client_retries_rate_limit_and_unreachable_discord():
+    """NAT 나 Discord 가 잠깐 막히면 다시 보낸다. 끝내 안 되면 빈 문자열이고 장애 기록은 그대로 남는다."""
+    answers = iter([httpx.Response(429, json={"retry_after": 0.2}), httpx.Response(200, json={"id": "777"})])
+    waits = []
+    http = httpx.Client(base_url="https://d", transport=httpx.MockTransport(lambda r: next(answers)))
+    assert DiscordClient("t", http, sleep=waits.append).post("C1", {"content": "x"}) == "777"
+    assert waits == [0.2]
+
+    def unreachable(request):
+        raise httpx.ConnectError("no route", request=request)
+
+    calls = []
+    http = httpx.Client(base_url="https://d", transport=httpx.MockTransport(lambda r: calls.append(r) or unreachable(r)))
+    assert DiscordClient("t", http, sleep=lambda s: None).post("C1", {"content": "x"}) == ""
+    assert len(calls) == 3
+
+
 def test_click_by_infra_merges_removes_the_button_and_replies_on_the_card(container, github):
     with_proposal(container, github)
     status, private = handle_click(container, "inc1", "U-ALICE", [INFRA_ROLE], "C-INC", "m1")

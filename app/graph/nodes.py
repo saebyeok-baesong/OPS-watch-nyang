@@ -11,15 +11,16 @@ from app.graph.state import IncidentState
 from app.incident import Incident
 from app.llm import prompts
 from app.llm.cost import BudgetExceeded, CostTracker
-from app.llm.router import LLMRouter
+from app.llm.router import LLM_UNAVAILABLE, LLMRouter
 from app.llm.schemas import Classification, FixProposal, RootCause
 from app.rag.retriever import Retriever, SearchFilter
 
 log = logging.getLogger(__name__)
 
 
-def budget_guard(fn):
-    """예산을 넘으면 그래프를 멈추고 보고 단계로 보낸다."""
+def llm_guard(fn):
+    """예산을 넘으면 그래프를 멈추고 보고 단계로 보낸다.
+    LLM 에 닿지 않으면(NAT, OpenAI, LiteLLM 장애) 장애를 실패로 끝내지 않고 런북만 안내하도록 표시한다."""
 
     @functools.wraps(fn)
     def wrapper(self, state: IncidentState) -> dict:
@@ -28,8 +29,14 @@ def budget_guard(fn):
         except BudgetExceeded as e:
             log.warning("budget exceeded: %s", e)
             return {"outcome": "budget_exceeded", "error": str(e)}
+        except LLM_UNAVAILABLE as e:
+            log.warning("llm unavailable in %s: %s", fn.__name__, e)
+            return {"outcome": "llm_unavailable", "error": f"LLM 호출 실패({type(e).__name__}). 분석 없이 런북만 안내한다"}
 
     return wrapper
+
+
+budget_guard = llm_guard
 
 
 class Nodes:
@@ -40,7 +47,7 @@ class Nodes:
         self.cost = cost
         self.source = source  # app.sources.service.ServiceSource | None
 
-    @budget_guard
+    @llm_guard
     def classify(self, state: IncidentState) -> dict:
         inc = Incident.model_validate(state["incident"])
         result = self.router.invoke("classify", Classification, prompts.CLASSIFY_SYSTEM, prompts.classify_user(inc),
@@ -48,10 +55,17 @@ class Nodes:
         return {"classification": result.model_dump()}
 
     def retrieve_context(self, state: IncidentState) -> dict:
-        inc, cls = Incident.model_validate(state["incident"]), state["classification"]
+        inc, cls = Incident.model_validate(state["incident"]), state.get("classification")
         # 가변 값을 지운 질의라야 같은 에러가 재발했을 때 검색 캐시가 맞는다
-        query = " ".join([cls["summary"], *cls.get("keywords", []), normalize(inc.message.splitlines()[0][:200])])
-        flt = SearchFilter(service=inc.app, categories=[cls["category"], "general"], since_days=self.s.retrieval_lookback_days)
+        first_line = normalize(inc.message.splitlines()[0][:200])
+        if cls:
+            query = " ".join([cls["summary"], *cls.get("keywords", []), first_line])
+            categories = [cls["category"], "general"]
+        else:
+            # LLM 에 닿지 않아 분류가 없다. 경보 이름과 메시지만으로, 카테고리 없이 찾는다(임베딩은 로컬 모델이라 된다)
+            query = " ".join([inc.alertname, first_line])
+            categories = None
+        flt = SearchFilter(service=inc.app, categories=categories, since_days=self.s.retrieval_lookback_days)
         hits = self.retriever.search(query, flt, top_k=self.s.retrieval_top_k)
         return {"context_docs": [{"doc_id": h.doc_id, "score": h.score, "doc_type": h.doc_type,
                                   "text": h.text[: self.s.context_chunk_max_chars]} for h in hits]}
@@ -73,6 +87,7 @@ class Nodes:
         return str(self.source.checkout(source["sha"], source["dir"]))
 
     @budget_guard
+    @llm_guard
     def analyze_root_cause(self, state: IncidentState) -> dict:
         inc = Incident.model_validate(state["incident"])
         source = state.get("source") or self._checkout(inc)
@@ -84,7 +99,7 @@ class Nodes:
                                     subject=state["incident_id"], cache_key=cache_key)
         return {"root_cause": result.model_dump(), **({"source": source} if source else {})}
 
-    @budget_guard
+    @llm_guard
     def generate_fix(self, state: IncidentState) -> dict:
         inc, rc, root = Incident.model_validate(state["incident"]), state["root_cause"], self._root(state["source"])
         code = (code_context.from_files(root, rc.get("suspected_files") or [])
@@ -115,6 +130,7 @@ OUTCOME_TITLE = {
     "analyzed": "코드 수정 필요 · 원인 분석",
     "fix_proposed": "코드 수정 필요 · 원인 분석과 수정안",
     "budget_exceeded": "LLM 비용 상한 도달 · 담당자 확인",
+    "llm_unavailable": "AI 분석 불가(외부 호출 실패) · 런북 안내",
 }
 
 

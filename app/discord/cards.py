@@ -26,6 +26,7 @@ LOOKS = {
     "analyzed": Look("🔎", "코드 수정 필요 · 원인 분석", 0xE67E22),
     "fix_proposed": Look("🛠️", "코드 수정 필요 · 원인 분석과 수정안", 0xE67E22),
     "budget_exceeded": Look("💸", "LLM 비용 상한 도달 · 담당자 확인", 0x95A5A6),
+    "llm_unavailable": Look("📡", "AI 분석 불가(외부 호출 실패) · 런북 안내", 0x95A5A6),
     "failed": Look("❌", "자동 분석 실패 · 담당자 확인", 0xE74C3C),
 }
 SEVERITY_ORDER = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN")

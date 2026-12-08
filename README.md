@@ -138,5 +138,7 @@ flowchart LR
 - 수정안은 SERVICE에 적용하거나 실행하지 않습니다. 코드 읽기 App은 쓰기 권한이 없고, LLM이 준 경로는 받은 소스 디렉터리 밖을 읽지 못합니다.
 - gitleaks와 Trivy가 찾은 비밀값은 저장하지 않습니다. 규칙 ID와 위치만 남깁니다. gitleaks 결과는 모두 CRITICAL입니다.
 - S3의 같은 스캔 객체는 한 번만 넣습니다. 가져온 키를 security DB에 unique로 남깁니다.
+- LLM에 닿지 않아도(NAT, OpenAI, LiteLLM 장애) 장애는 실패로 끝나지 않습니다. openai 클라이언트가 3번까지 다시 보낸 뒤에도 안 되면 분석을 멈추고, 분류 없이 경보 이름과 메시지로 런북을 찾아 `llm_unavailable`(📡)로 보고합니다. 롤백 제안은 배포 이력만 보므로 그대로 나갑니다.
+- Discord와 GitHub 호출은 잠깐 끊기면 몇 초 안에서 다시 보냅니다(`app/core/retry.py`). 같은 메시지가 두 번 올라가면 안 되는 게시와 PR 쓰기는 요청이 닿지 않은 게 확실할 때(연결 실패, 429, 502~504)만 다시 보내고, 읽기와 메시지 고치기는 응답이 끊겨도 다시 보냅니다. 끝내 못 보내도 장애 기록은 DB에 남습니다.
 - 워커 강제 종료, Redis 끊김, GitHub 오류, 동시 승인을 주입해 위 약속을 확인하는 TLA+ 모델과 장애 주입 테스트는 [verify/incident-pipeline/README.md](verify/incident-pipeline/README.md)에 있습니다. 지금 코드에서 깨지는 약속도 거기에 적었습니다.
 - Redis는 클러스터 안 Pod라 클러스터를 내리면 큐가 비워집니다. 받아들인 결정이고 영향은 [docs/infra-requirements.md](docs/infra-requirements.md#redis)에 있습니다.

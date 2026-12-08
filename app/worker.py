@@ -83,6 +83,7 @@ def process_analyze(c: Container, msg_id: str, job: AnalyzeJob) -> dict:
         source=final.get("source"), fix=final.get("fix"), diff=final.get("diff"), impact=final.get("impact"),
         context_doc_ids=[d["doc_id"] for d in final.get("context_docs", [])], cost=final.get("cost", {}),
         rollback_pr=pr.model_dump(mode="json") if pr else None, rollback_note=note, resumed_from=resumed_from,
+        error=final.get("error"),  # 예산 상한, LLM 미도달처럼 분석을 멈춘 사유. 보고서와 조회 화면이 읽는다
     )
     # 다시 처리한 큐 메시지가 Discord 메시지를 두 번 올리지 않게 한다. 게시와 기록 사이에 죽으면 두 번 갈 수 있다
     if not record.card_message_id:

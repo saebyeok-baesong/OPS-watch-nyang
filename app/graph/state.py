@@ -20,7 +20,7 @@ class IncidentState(TypedDict, total=False):
     diff: dict            # DiffAnalysis.to_dict()
     impact: dict          # ImpactReport.to_dict()
 
-    outcome: str      # runbook | analyzed | fix_proposed | budget_exceeded
+    outcome: str      # runbook | analyzed | fix_proposed | budget_exceeded | llm_unavailable
     error: str
     report: str
     cost: dict

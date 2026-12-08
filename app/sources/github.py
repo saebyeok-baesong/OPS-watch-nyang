@@ -12,6 +12,8 @@ from datetime import datetime
 import httpx
 import jwt
 
+from app.core import retry
+
 from app.deploys import ImagesFileError, Revision, parse_images, set_image
 
 log = logging.getLogger(__name__)
@@ -30,8 +32,10 @@ class GitHubAppAuth:
             return self._token
         now = int(time.time())
         app_jwt = jwt.encode({"iat": now - 60, "exp": now + 540, "iss": self.app_id}, self.private_key, algorithm="RS256")
-        resp = self.http.post(f"/app/installations/{self.installation_id}/access_tokens",
-                              headers={"Authorization": f"Bearer {app_jwt}"})
+        # 토큰 발급은 다시 불러도 새 토큰 하나를 받을 뿐이다
+        resp = retry.call(lambda: self.http.post(f"/app/installations/{self.installation_id}/access_tokens",
+                                                 headers={"Authorization": f"Bearer {app_jwt}"}),
+                          what="github installation token")
         resp.raise_for_status()
         body = resp.json()
         self._token = body["token"]
@@ -68,7 +72,10 @@ class InfraRepo:
     def _call(self, method: str, url: str, **kwargs) -> httpx.Response:
         headers = {"Authorization": f"Bearer {self.auth.token()}", "Accept": "application/vnd.github+json",
                    "X-GitHub-Api-Version": "2022-11-28", **kwargs.pop("headers", {})}
-        return self.http.request(method, f"/repos/{self.repo}{url}", headers=headers, **kwargs)
+        # 읽기(GET)만 다시 보낸다. 쓰기는 open_rollback_pr 가 이미 남은 단계만 하도록 짜여 있어 호출한 쪽이 다시 부른다
+        return retry.call(lambda: self.http.request(method, f"/repos/{self.repo}{url}", headers=headers, **kwargs),
+                          what=f"github {method} {url}", idempotent=method == "GET",
+                          attempts=3 if method == "GET" else 1)
 
     def _file(self, ref: str) -> tuple[str, str]:
         resp = self._call("GET", f"/contents/{self.path}", params={"ref": ref})
