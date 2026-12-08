@@ -93,6 +93,36 @@ def test_budget_cap_stops_before_the_heavy_model(evidence, webhook, llm_calls):
     assert evidence.discord.posts[0][1]["embeds"][0]["title"].startswith("💸")
 
 
+def test_llm_unreachable_still_reports_with_runbooks_and_rollback(evidence, webhook, github):
+    """NAT, OpenAI, LiteLLM 이 막혀 LLM 에 닿지 않아도 장애는 실패가 아니다. 런북과 롤백 제안은 LLM 없이 나간다."""
+    import httpx
+    import openai
+
+    def unreachable(name):
+        class Down:
+            def with_structured_output(self, *a, **k):
+                return self
+
+            def invoke(self, messages):
+                raise openai.APIConnectionError(request=httpx.Request("POST", "https://api.openai.com/v1/chat/completions"))
+
+        return Down()
+
+    evidence.model_factory = unreachable
+    evidence.__dict__.pop("router", None)
+    evidence.__dict__.pop("graph", None)
+    [incident_id] = post(evidence, webhook, 0)["accepted"]
+    [final] = drain(evidence)
+
+    assert final["outcome"] == "llm_unavailable" and "classification" not in final
+    assert final["context_docs"], "분류 없이도 경보 이름과 메시지로 런북을 찾는다"
+    assert final["rollback_pr"] is not None, "롤백 제안은 배포 이력만 보므로 LLM 없이도 나간다"
+    record = evidence.store.get(incident_id)
+    assert record.status == "llm_unavailable" and "LLM 호출 실패" in record.result["error"]
+    [(_, card, _)] = evidence.discord.posts
+    assert card["embeds"][0]["title"].startswith("📡")
+
+
 def test_resolved_alert_replies_on_the_card(evidence, webhook):
     [incident_id] = post(evidence, webhook, 0)["accepted"]
     drain(evidence)
