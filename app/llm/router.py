@@ -19,6 +19,19 @@ log = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
 
 
+def _unavailable_errors() -> tuple[type[Exception], ...]:
+    """LLM 에 닿지 않았거나 상대가 처리하지 못한 오류. 재시도 뒤에도 나면 분석 없이 런북만 안내한다.
+    형식이 틀린 응답(ValueError)이나 인증 실패는 여기 들지 않는다. 그건 설정 문제라 실패로 드러나야 한다."""
+    try:
+        import openai
+    except ImportError:  # pragma: no cover - langchain-openai 가 openai 를 같이 설치한다
+        return ()
+    return (openai.APIConnectionError, openai.RateLimitError, openai.InternalServerError)
+
+
+LLM_UNAVAILABLE = _unavailable_errors()
+
+
 class Tier(StrEnum):
     LIGHT = "light"
     HEAVY = "heavy"
@@ -38,7 +51,8 @@ def default_model_factory(name: str) -> Any:
     if provider == "openai":
         from langchain_openai import ChatOpenAI
 
-        return ChatOpenAI(model=model, max_tokens=2048)
+        # 순간 끊김, 429, 5xx 는 openai 클라이언트가 지수 백오프로 다시 보낸다. 그래도 안 되면 LLM_UNAVAILABLE 로 올라간다
+        return ChatOpenAI(model=model, max_tokens=2048, max_retries=3, timeout=60)
     if provider == "fake":  # API 키 없이 compose로 흐름만 볼 때 (LIGHT_MODEL=fake:light)
         from app.llm.fake import FakeChatModel, demo_responder
 

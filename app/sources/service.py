@@ -12,6 +12,7 @@ from pathlib import Path
 
 import httpx
 
+from app.core import retry
 from app.sources.github import API, GitHubAppAuth
 
 log = logging.getLogger(__name__)
@@ -26,7 +27,8 @@ class ServiceSource:
     def _get(self, url: str, accept: str) -> httpx.Response:
         headers = {"Authorization": f"Bearer {self.auth.token()}", "Accept": accept, "X-GitHub-Api-Version": "2022-11-28"}
         # tarball은 codeload로 redirect된다. httpx는 다른 호스트로 넘어갈 때 Authorization을 떼고 보낸다
-        return self.http.get(f"/repos/{self.repo}{url}", headers=headers, follow_redirects=True).raise_for_status()
+        return retry.call(lambda: self.http.get(f"/repos/{self.repo}{url}", headers=headers, follow_redirects=True),
+                          what=f"github GET {url}").raise_for_status()
 
     def resolve(self) -> str:
         """ref(기본 main)가 지금 가리키는 커밋. 한 장애의 단계들은 이 커밋 하나를 본다."""

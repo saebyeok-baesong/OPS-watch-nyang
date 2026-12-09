@@ -7,7 +7,8 @@ START -> classify(경량) -> retrieve_context(런북 RAG)
        -> generate_fix(고성능) -> analyze_diff(diff + 영향 범위)
             -> [diff 형식이 아니고 시도 남음] generate_fix (거절 사유를 붙여 다시)
             -> report
-예산을 넘으면 어느 LLM 노드에서든 report로 빠진다. 롤백 제안은 그래프 밖(app/rollback.py)에서 배포 이력만으로 정한다.
+예산을 넘으면 어느 LLM 노드에서든 report로 빠진다. LLM 에 닿지 않으면(llm_unavailable) 분류 단계에서는 런북 검색까지 하고,
+그 뒤 단계에서는 report로 빠진다. 어느 쪽이든 장애는 실패가 아니라 런북 안내로 보고된다. 롤백 제안은 그래프 밖(app/rollback.py)에서 배포 이력만으로 정한다.
 수정안은 SERVICE에 적용하지도 테스트하지도 않는다. 사람이 보고 PR로 올린다.
 """
 from langgraph.graph import END, START, StateGraph
@@ -19,12 +20,17 @@ RECURSION_LIMIT = 15
 
 
 def _stopped(s: IncidentState) -> bool:
-    return s.get("outcome") == "budget_exceeded"
+    return s.get("outcome") in ("budget_exceeded", "llm_unavailable")
 
 
 def _needs_fix(s: IncidentState) -> bool:
-    cls = s["classification"]
-    return cls["needs_code_fix"] and cls["confidence"] >= 0.5
+    cls = s.get("classification")
+    return bool(cls) and not _stopped(s) and cls["needs_code_fix"] and cls["confidence"] >= 0.5
+
+
+def _after_classify(s: IncidentState) -> str:
+    # 예산을 넘었으면 바로 보고한다. LLM 에 닿지 않은 것뿐이면 런북은 찾아서 보고한다
+    return "report" if s.get("outcome") == "budget_exceeded" else "retrieve_context"
 
 
 def build_graph(nodes: Nodes, max_fix_attempts: int = 2, checkpointer=None):
@@ -37,8 +43,7 @@ def build_graph(nodes: Nodes, max_fix_attempts: int = 2, checkpointer=None):
     g.add_node("report", nodes.report)
 
     g.add_edge(START, "classify")
-    g.add_conditional_edges("classify", lambda s: "report" if _stopped(s) else "retrieve_context",
-                            ["report", "retrieve_context"])
+    g.add_conditional_edges("classify", _after_classify, ["report", "retrieve_context"])
     g.add_conditional_edges("retrieve_context", lambda s: "analyze_root_cause" if _needs_fix(s) else "report",
                             ["analyze_root_cause", "report"])
     g.add_conditional_edges("analyze_root_cause",

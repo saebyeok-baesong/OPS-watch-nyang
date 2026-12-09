@@ -2,19 +2,26 @@
 
 토큰이 없으면 로그만 남긴다. 보내기에 실패해도 예외를 올리지 않는다. 분석 결과는 이미 저장됐고,
 알림 실패로 워커가 같은 메시지를 다시 처리하면 안 된다.
+
+NAT 나 Discord 가 잠깐 막히면 몇 번 다시 보낸다(app.core.retry). 게시는 같은 메시지가 두 번 올라가면 안 되므로
+요청이 닿지 않은 게 확실할 때만 다시 보내고, 고치기(PATCH)는 같은 결과라 응답이 끊겨도 다시 보낸다.
 """
 import json
 import logging
+import time
 
 import httpx
+
+from app.core import retry
 
 log = logging.getLogger(__name__)
 API = "https://discord.com/api/v10"
 
 
 class DiscordClient:
-    def __init__(self, bot_token: str, http: httpx.Client | None = None):
+    def __init__(self, bot_token: str, http: httpx.Client | None = None, sleep=time.sleep):
         self.enabled = bool(bot_token)
+        self.sleep = sleep
         self.http = http or httpx.Client(base_url=API, timeout=10, headers={"Authorization": f"Bot {bot_token}"})
 
     def post(self, channel_id: str, message: dict, reply_to: str | None = None) -> str:
@@ -26,7 +33,8 @@ class DiscordClient:
         if reply_to:
             message = {**message, "message_reference": {"message_id": reply_to, "fail_if_not_exists": False}}
         try:
-            resp = self.http.post(f"/channels/{channel_id}/messages", json=message)
+            resp = retry.call(lambda: self.http.post(f"/channels/{channel_id}/messages", json=message),
+                              what=f"discord post #{channel_id}", idempotent=False, sleep=self.sleep)
             resp.raise_for_status()
             return resp.json()["id"]
         except httpx.HTTPError as e:
@@ -39,6 +47,7 @@ class DiscordClient:
             log.info("[discord disabled] edit #%s %s", channel_id, str(changes)[:200])
             return
         try:
-            self.http.patch(f"/channels/{channel_id}/messages/{message_id}", json=changes).raise_for_status()
+            retry.call(lambda: self.http.patch(f"/channels/{channel_id}/messages/{message_id}", json=changes),
+                       what=f"discord edit {message_id}", sleep=self.sleep).raise_for_status()
         except httpx.HTTPError as e:
             log.warning("discord edit of %s/%s failed: %s", channel_id, message_id, e)
