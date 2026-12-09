@@ -36,7 +36,7 @@ VARIABLES
     dlq,           \* copied to the dead letter stream
     \* LangGraph checkpoint in incident DB (app/worker.py run_graph)
     ckpt,          \* "none" | "done" (report written)
-    \* incidents row (app/core/store.py)
+    \* inf_incident_info row (app/core/store.py)
     dbPR,          \* result.rollback_pr: "none" (never written) | "null" (written as None) | "pr"
     dbCard,        \* card_message_id is set
     \* worker locals inside one process_analyze call
@@ -46,7 +46,7 @@ VARIABLES
     buttonPosted,  \* a card with the rollback button was posted
     \* approvals
     apc,           \* approver step
-    action,        \* actions row for (incident, "rollback"): "none" | "running" | "done"
+    action,        \* inf_action row for (incident, "rollback"): "none" | "running" | "done"
     attempts,      \* approvals that got past start_action and ran _merge
     prMerged,      \* INFRA rollback PR merged
     faults
@@ -267,7 +267,7 @@ ButtonWorks == buttonPosted => dbPR = "pr"
 \* One rollback _merge per incident, even with two clicks at once.
 ExecuteOnce == attempts <= 1
 
-\* An actions row in 'running' belongs to an approval that is still running.
+\* An inf_action row in 'running' belongs to an approval that is still running.
 NoStuckApproval == action = "running" => \E a \in Approvers : apc[a] \in {"merge", "finish"}
 
 =============================================================================

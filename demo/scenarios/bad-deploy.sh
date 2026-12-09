@@ -21,10 +21,10 @@ say "   v2가 떴습니다. GET /api/auth/terms 가 500을 냅니다"
 curl -s localhost:18080/api/auth/terms; echo
 
 say "2. 알림 -> OPS 접수 -> 분석 -> 장애 메시지를 기다립니다"
-ID=$(wait_for "롤백 제안이 붙은 장애" 240 sql "SELECT id FROM incidents WHERE alertname = 'MaemusaeUnhandledException'
+ID=$(wait_for "롤백 제안이 붙은 장애" 240 sql "SELECT incident_id FROM inf_incident_info WHERE alertname = 'MaemusaeUnhandledException'
        AND created_at > to_timestamp($T_DEPLOY) AND result->>'rollback_pr' IS NOT NULL AND finished_at IS NOT NULL ORDER BY created_at LIMIT 1")
-T_CARD=$(epoch_of finished_at "incidents WHERE id = '$ID'")
-T_FIRE=$(epoch_of occurred_at "incidents WHERE id = '$ID'")
+T_CARD=$(epoch_of finished_at "inf_incident_info WHERE incident_id = '$ID'")
+T_FIRE=$(epoch_of occurred_at "inf_incident_info WHERE incident_id = '$ID'")
 show_incident "$ID"
 say "   장애 메시지 원문 (Discord가 꺼져 있으면 worker 로그)"
 dc logs --no-log-prefix ops-worker | grep '\[discord disabled\]' | grep "$ID" | tail -1 | cut -c1-1500
@@ -32,7 +32,7 @@ dc logs --no-log-prefix ops-worker | grep '\[discord disabled\]' | grep "$ID" | 
 say "3. 롤백 승인"
 T_APPROVE=$(now)
 approve "$ID"
-sql "SELECT action, approver, status, detail FROM actions WHERE incident_id = '$ID'"
+sql "SELECT action, approver, status, detail FROM inf_action WHERE incident_id = '$ID'"
 
 say "4. deployer가 main의 images.yaml을 보고 v1으로 되돌리기를 기다립니다"
 wait_for "v1 복귀" 60 sh -c "[ \"\$(docker inspect -f '{{.Image}}' watchnyang-api 2>/dev/null)\" = '${V1#*@}' ] && echo ok" >/dev/null
@@ -41,7 +41,7 @@ T_V1=$(now)
 echo "   GET /api/auth/terms -> 200"
 
 say "5. 알림 해소를 기다립니다 (Loki 규칙 창 1분이 지나야 풀립니다)"
-wait_for "해소" 240 sql "SELECT alert_resolved_at FROM incidents WHERE id = '$ID' AND alert_resolved_at IS NOT NULL" >/dev/null
+wait_for "해소" 240 sql "SELECT alert_resolved_at FROM inf_incident_info WHERE incident_id = '$ID' AND alert_resolved_at IS NOT NULL" >/dev/null
 T_RESOLVED_SEEN=$(now)
 dc logs --no-log-prefix ops-worker | grep '알림 해소 확인' | tail -1 | cut -c1-400
 

@@ -24,8 +24,10 @@ class Settings(BaseSettings):
     # RDS 두 개. incident: 장애, 런북 벡터, LLM 호출, 조치, 체크포인트. security: 보안 결과와 일일 보고
     database_url: str = "postgresql://ops:ops@localhost:55432/incident"
     security_database_url: str = "postgresql://ops:ops@localhost:55432/security"
+    # migrate Job 은 incident DB 소유자로 접속하고, 이 앱 계정에 테이블 권한을 준다
+    incident_app_role: str = "incident_app"
 
-    # 임베딩. documents.embedding이 vector(384)라서 모델을 바꾸면 마이그레이션이 필요하다
+    # 임베딩. inf_document.embedding이 vector(384)라서 모델을 바꾸면 마이그레이션이 필요하다
     embedding_provider: str = "fastembed"  # fastembed | hash(테스트용)
     embedding_model: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 
