@@ -152,9 +152,12 @@ def process_analyze(c: Container, msg_id: str, job: AnalyzeJob) -> dict:
         if message_id:
             c.store.set_card(job.incident_id, channel, message_id)
         emit_card(c, job.incident_id, channel, message_id)
+    # 경보 시작부터 카드까지. Grafana 패널이 unwrap 으로 읽는다(INFRA gitops/monitoring)
+    elapsed = (datetime.now(timezone.utc) - job.incident.occurred_at).total_seconds()
     c.events.emit(Event("inf.incident.closed", "분석 완료", job.incident_id, key="closed", target=target_of(job),
                         reason_code=CLOSE_REASON.get(final["outcome"]),
-                        meta={"outcome": final["outcome"], "spent_usd": final.get("cost", {}).get("usd")}))
+                        meta={"outcome": final["outcome"], "spent_usd": final.get("cost", {}).get("usd"),
+                              "elapsed_sec": round(elapsed, 1)}))
     c.queue.ack(msg_id)
     return {**final, "rollback_pr": pr, "rollback_note": note}
 

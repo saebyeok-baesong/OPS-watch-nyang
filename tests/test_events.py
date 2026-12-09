@@ -1,5 +1,6 @@
 """인프라 이벤트 로그. 장애 화면 히스토리와 Loki 로 가는 JSON 줄이 설계(watchnyang-infra-events)와 같은지 본다."""
 import json
+from datetime import datetime, timezone
 
 import pytest
 
@@ -44,6 +45,9 @@ def test_code_bug_incident_leaves_its_timeline(evidence, webhook, github, capsys
     assert (rc["entry_type"], rc["filter_group"], rc["actor_label"], rc["model"]) == ("ai_step", "ai", "AI 고성능 모델", "fake:heavy")
     assert rc["llm_call_id"] == rc["detail_body"]["ai"]["llm_call_id"]
     assert by_name["inf.rollback.proposed"]["detail_body"]["action"]["pr"] == github.pulls[0]["number"]
+    closed = by_name["inf.incident.closed"]["detail_body"]
+    started = datetime.fromisoformat(webhook["alerts"][0]["startsAt"])
+    assert closed["meta"]["elapsed_sec"] == pytest.approx((datetime.now(timezone.utc) - started).total_seconds(), abs=60)
     logged = lines(capsys)
     assert [line["event_id"] for line in logged] == [r["detail_body"]["event_id"] for r in rows], "로그와 히스토리가 같은 이벤트다"
     assert all(REQUIRED <= line.keys() for line in logged)
