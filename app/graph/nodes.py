@@ -50,7 +50,8 @@ class Nodes:
     @llm_guard
     def classify(self, state: IncidentState) -> dict:
         inc = Incident.model_validate(state["incident"])
-        result = self.router.invoke("classify", Classification, prompts.CLASSIFY_SYSTEM, prompts.classify_user(inc),
+        result = self.router.invoke("classify", Classification, prompts.CLASSIFY_SYSTEM,
+                                    prompts.as_user_message(self._llm_input(state, inc)),
                                     subject=state["incident_id"], cache_key=state["fingerprint"])
         return {"classification": result.model_dump()}
 
@@ -69,6 +70,10 @@ class Nodes:
         hits = self.retriever.search(query, flt, top_k=self.s.retrieval_top_k)
         return {"context_docs": [{"doc_id": h.doc_id, "score": h.score, "doc_type": h.doc_type,
                                   "text": h.text[: self.s.context_chunk_max_chars]} for h in hits]}
+
+    def _llm_input(self, state: IncidentState, inc: Incident, **parts) -> dict:
+        budget = (self.s.incident_budget_usd, self.cost.summary(state["incident_id"])["usd"])
+        return prompts.build_inf_incident_llm_input(inc, record=state["record"], budget=budget, **parts)
 
     def _checkout(self, inc: Incident) -> dict | None:
         """이 앱의 SERVICE 소스를 받는다. 못 받으면 코드 없이 원인 분석만 한다(장애 보고를 막지 않는다)."""
@@ -91,11 +96,11 @@ class Nodes:
     def analyze_root_cause(self, state: IncidentState) -> dict:
         inc = Incident.model_validate(state["incident"])
         source = state.get("source") or self._checkout(inc)
-        code = code_context.from_stacktrace(self._root(source), inc.evidence.stacktrace) if source else ""
-        docs = "\n\n".join(f"[{d['doc_type']}:{d['doc_id']}]\n{d['text']}" for d in state.get("context_docs", []))
+        code = code_context.stacktrace_blocks(self._root(source), inc.evidence.stacktrace) if source else []
+        llm_input = self._llm_input(state, inc, classification=state["classification"],
+                                    context_docs=state.get("context_docs", []), code=code)
         cache_key = f"{state['fingerprint']}:{inc.deploy and inc.deploy.image}:{source and source['sha']}"
-        result = self.router.invoke("root_cause", RootCause, prompts.ROOT_CAUSE_SYSTEM,
-                                    prompts.root_cause_user(inc, state["classification"], docs, code),
+        result = self.router.invoke("root_cause", RootCause, prompts.ROOT_CAUSE_SYSTEM, prompts.as_user_message(llm_input),
                                     subject=state["incident_id"], cache_key=cache_key)
         return {"root_cause": result.model_dump(), **({"source": source} if source else {})}
 

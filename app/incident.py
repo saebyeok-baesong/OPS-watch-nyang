@@ -24,6 +24,10 @@ class Deploy(BaseModel):
 class Evidence(BaseModel):
     stacktrace: str | None = None
     request_id: str | None = None
+    # 조회 범위(알림 5분 전 ~ 접수) 안의 줄 수. Loki 가 센 값이고 None 이면 세지 못했다
+    exception_lines: int | None = None
+    access_5xx: int | None = None
+    pod: str | None = None  # Pod 로그, 이벤트를 모은 Pod. 없으면 컨테이너(앱) 기준으로 모았다
     pod_logs: str | None = None
     pod_events: list[str] = Field(default_factory=list)
 
@@ -36,6 +40,7 @@ class Incident(BaseModel):
     severity: str
     message: str
     occurred_at: datetime
+    received_at: datetime | None = None  # OPS 가 받은 시각. 근거 조회 범위의 끝
     evidence: Evidence = Field(default_factory=Evidence)
     deploy: Deploy | None = None
 

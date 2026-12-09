@@ -31,6 +31,11 @@ def collect_evidence(c: Container, alert: Alert, now: datetime) -> Evidence:
     if Need.STACKTRACE in needs and c.loki:
         if exc := c.loki.latest_exception(alert.namespace, alert.app, alert.starts_at, now):
             ev.stacktrace, ev.request_id = exc.stacktrace, exc.request_id
+        app_logs = f'{{namespace="{alert.namespace}", container="{alert.app}"}} | json'
+        ev.exception_lines = c.loki.count(f'{app_logs} | logger="app.error"', alert.starts_at, now)
+        ev.access_5xx = c.loki.count(f'{app_logs} | logger="app.access" | status >= 500', alert.starts_at, now)
+    if Need.POD_LOGS in needs and pod:
+        ev.pod = pod
     if Need.POD_LOGS in needs and c.loki and pod:
         ev.pod_logs = c.loki.pod_tail(alert.namespace, pod, alert.starts_at, now)
     if Need.POD_EVENTS in needs and c.kube and pod:
@@ -129,7 +134,8 @@ def create_app(container: Container | None = None) -> FastAPI:
             deploy, deploy_error = last_deploy(c, alert.app)
             inc = Incident(alertname=alert.name, alert_fingerprint=alert.fingerprint, app=alert.app, namespace=alert.namespace,
                            severity=alert.labels.get("severity", "unknown"), message=alert.summary,
-                           occurred_at=alert.starts_at, evidence=collect_evidence(c, alert, now), deploy=deploy)
+                           occurred_at=alert.starts_at, received_at=now, evidence=collect_evidence(c, alert, now),
+                           deploy=deploy)
             incident_id, dup = accept(c, inc)
             if dup:
                 c.events.emit(Event("inf.alert.deduplicated", "같은 지문의 장애가 처리 중", incident_id, key=same_alert,
