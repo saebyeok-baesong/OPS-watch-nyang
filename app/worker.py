@@ -19,8 +19,10 @@ from app import rollback
 from app.container import Container
 from app.core.queue import IncidentQueue
 from app.discord import cards
+from app.events import Event
 from app.graph.workflow import RECURSION_LIMIT
 from app.incident import AnalyzeJob, QueueJob, ResolvedJob
+from app.llm.router import TASK_TIER, Tier
 from app.rag.loader import load_markdown_dir
 
 log = logging.getLogger("worker")
@@ -40,6 +42,56 @@ def run_graph(c: Container, job: AnalyzeJob) -> tuple[dict, list[str]]:
     return c.graph.invoke(initial, config), []
 
 
+# llm_calls.task -> (이벤트, 화면 제목)
+AI_EVENTS = {"classify": ("inf.ai.classified", "장애 분류"), "root_cause": ("inf.ai.root_cause_analyzed", "원인 분석"),
+             "generate_fix": ("inf.ai.fix_generated", "수정안 생성")}
+CLOSE_REASON = {"budget_exceeded": "budget", "llm_unavailable": "llm_unavailable"}
+
+
+def target_of(job: AnalyzeJob) -> dict:
+    inc = job.incident
+    return {"namespace": inc.namespace, "app": inc.app}
+
+
+def emit_ai_steps(c: Container, job: AnalyzeJob, final: dict) -> None:
+    """LLM 호출 기록마다 AI 단계 이벤트 하나. 호출 ID 가 키라 다시 처리해도 행이 늘지 않는다."""
+    attempts, target = 0, target_of(job)
+    calls = c.cost.calls(job.incident_id)
+    for call in calls:
+        if call["task"] not in AI_EVENTS:
+            continue
+        name, title = AI_EVENTS[call["task"]]
+        if call["task"] == "generate_fix":
+            attempts += 1
+            title = f"{title} {attempts}차"
+        heavy = TASK_TIER.get(call["task"]) is Tier.HEAVY
+        c.events.emit(Event(
+            name, title, job.incident_id, key=f"llm:{call['id']}", occurred_at=call["created_at"],
+            actor_label="AI 고성능 모델" if heavy else "AI 경량 모델", model=call["model"], llm_call_id=call["id"],
+            target=target,
+            ai={"node": call["task"], "model": call["model"], "tokens_in": call["tokens_in"], "tokens_out": call["tokens_out"],
+                "usd": float(call["usd"] or 0), "cache_hit": call["cache_hit"], "llm_call_id": call["id"]},
+        ))
+        if call["task"] == "classify" and final.get("context_docs") is not None:
+            docs = final["context_docs"]
+            c.events.emit(Event("inf.ai.runbook_retrieved", "런북 검색", job.incident_id, key="runbook",
+                                occurred_at=call["created_at"], target=target,
+                                meta={"docs": len(docs), "doc_ids": [d["doc_id"] for d in docs][:5]}))
+    if final["outcome"] == "budget_exceeded":
+        c.events.emit(Event("inf.ai.budget_exceeded", "비용 상한으로 분석 중단", job.incident_id, key="budget",
+                            outcome="failure", reason_code="budget", target=target,
+                            meta={"spent_usd": final.get("cost", {}).get("usd")}))
+
+
+def emit_card(c: Container, incident_id: str, channel: str, message_id: str) -> None:
+    if message_id:
+        c.events.emit(Event("inf.card.posted", "Discord 장애 알림", incident_id, key="card", meta={"channel": "discord"}))
+    elif c.discord.enabled:
+        c.events.emit(Event("inf.card.post_failed", "Discord 장애 알림 실패", incident_id, outcome="failure",
+                            error_code="DISCORD_POST"))
+
+
+
 def plan_rollback(c: Container, job: AnalyzeJob, previous: dict) -> tuple[rollback.RollbackPR | None, str | None]:
     """(열린 PR, 메시지에 남길 사유). PR 열기는 같은 branch 이름이라 다시 불러도 PR은 하나다."""
     s = c.settings
@@ -51,7 +103,11 @@ def plan_rollback(c: Container, job: AnalyzeJob, previous: dict) -> tuple[rollba
     if c.infra is None:
         return None, "배포 직후 장애지만 GitHub App 설정이 없어 롤백 PR을 열지 않았다"
     try:
-        return rollback.open_pr(c.infra, job.incident_id, job.incident, plan), None
+        pr = rollback.open_pr(c.infra, job.incident_id, job.incident, plan)
+        c.events.emit(Event("inf.rollback.proposed", f"롤백 PR #{pr.number} 제안", job.incident_id, key=f"rollback:{plan.app}",
+                            target=target_of(job), deploy=job.incident.deploy and job.incident.deploy.event_fields(),
+                            action={"type": "rollback", "pr": pr.number}))
+        return pr, None
     except Exception as e:  # noqa: BLE001 - PR을 못 열어도 분석 메시지는 보낸다
         log.exception("rollback PR for %s failed", job.incident_id)
         return None, f"롤백 PR을 열지 못했다: {type(e).__name__}"
@@ -65,6 +121,8 @@ def process_analyze(c: Container, msg_id: str, job: AnalyzeJob) -> dict:
     except Exception as e:  # noqa: BLE001 - 어떤 실패든 DLQ로 보내고 다음 메시지를 처리한다
         log.exception("incident %s failed", job.incident_id)
         c.store.set_status(job.incident_id, "failed", error=str(e))
+        c.events.emit(Event("inf.incident.failed", "분석 실패", job.incident_id, key="failed", outcome="failure",
+                            target=target_of(job), error_code=type(e).__name__))
         state = {"incident": job.incident.model_dump(mode="json"), "outcome": "failed", "error": str(e)}
         # 알림부터 올리고 DLQ로 보낸다. dead_letter가 XACK한 뒤에 죽으면 아무도 메시지를 회수하지 않아 장애가 조용히 사라진다
         record = c.store.get(job.incident_id)
@@ -72,9 +130,11 @@ def process_analyze(c: Container, msg_id: str, job: AnalyzeJob) -> dict:
             message_id = c.discord.post(channel, cards.incident_card(job.incident_id, state, None, c.settings.runbook_base_url))
             if message_id:
                 c.store.set_card(job.incident_id, channel, message_id)
+            emit_card(c, job.incident_id, channel, message_id)
         c.queue.dead_letter(msg_id, job, repr(e))
         return state
 
+    emit_ai_steps(c, job, final)
     record = c.store.get(job.incident_id)
     pr, note = plan_rollback(c, job, record.result)
     c.store.set_status(
@@ -90,6 +150,10 @@ def process_analyze(c: Container, msg_id: str, job: AnalyzeJob) -> dict:
         message_id = c.discord.post(channel, cards.incident_card(job.incident_id, final, pr, c.settings.runbook_base_url, note))
         if message_id:
             c.store.set_card(job.incident_id, channel, message_id)
+        emit_card(c, job.incident_id, channel, message_id)
+    c.events.emit(Event("inf.incident.closed", "분석 완료", job.incident_id, key="closed", target=target_of(job),
+                        reason_code=CLOSE_REASON.get(final["outcome"]),
+                        meta={"outcome": final["outcome"], "spent_usd": final.get("cost", {}).get("usd")}))
     c.queue.ack(msg_id)
     return {**final, "rollback_pr": pr, "rollback_note": note}
 

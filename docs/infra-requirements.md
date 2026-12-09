@@ -60,13 +60,14 @@ Secrets Manager `maemusae/ops`에 넣고 External Secrets로 옮깁니다.
 | --- | --- |
 | `ALERTMANAGER_TOKEN` | api. 같은 값을 monitoring namespace의 Alertmanager Secret에도 넣는다 |
 | `SECURITY_REPORT_TOKEN` | api. 같은 값을 kube-bench Job에도 넣는다. GitHub Actions에는 넣지 않는다 |
-| `OPENAI_API_KEY` | worker |
+| `OPENAI_API_KEY` | worker. OpenAI 실제 키가 아니라 LiteLLM 가상 키(Secrets Manager `watchnyang/ops-llm-key`). `OPENAI_BASE_URL=http://litellm.watchnyang.svc:4000` 과 같이 준다 |
+| `ACTOR_HMAC_KEY` | approvals. 이벤트 로그에 승인한 사람을 Discord ID 대신 가명(`op_v1_...`)으로 남기는 키 |
 | `DISCORD_BOT_TOKEN` | worker, approvals |
 | `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY` | 롤백 App. api(배포 이력 읽기), worker(롤백 PR 열기), approvals(merge) |
 | `CODE_APP_ID`, `CODE_APP_INSTALLATION_ID`, `CODE_APP_PRIVATE_KEY` | 코드 읽기 App. worker(SERVICE 소스 읽기) |
 | `DATABASE_URL`, `SECURITY_DATABASE_URL`, `REDIS_URL` | 위 표대로 |
 
-비밀이 아닌 값(`LOKI_URL`, `DISCORD_*_CHANNEL_ID`, `DISCORD_APPROVER_ROLE_IDS`, `LIGHT_MODEL`, `HEAVY_MODEL`, `MODEL_PRICES`, `ROLLBACK_APPS`, `SECURITY_SCAN_BUCKET`)은 ConfigMap에 둡니다.
+비밀이 아닌 값(`SERVICE_NAME`(api `watchnyang-ops-api`, worker `watchnyang-ops-worker`, approvals `watchnyang-ops-approvals`), `ENVIRONMENT`, `OPENAI_BASE_URL`, `LOKI_URL`, `DISCORD_*_CHANNEL_ID`, `DISCORD_APPROVER_ROLE_IDS`, `LIGHT_MODEL`, `HEAVY_MODEL`, `MODEL_PRICES`, `ROLLBACK_APPS`, `SECURITY_SCAN_BUCKET`)은 ConfigMap에 둡니다.
 
 ## GitHub App 세 개
 

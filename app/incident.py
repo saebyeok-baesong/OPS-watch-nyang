@@ -15,6 +15,11 @@ class Deploy(BaseModel):
     commit: str
     by_rollback: bool = False
 
+    def event_fields(self) -> dict:
+        """이벤트 로그의 deploy 값(app/events.py)."""
+        return {"image": self.image, "previous": self.previous, "commit": self.commit[:7],
+                "deployed_at": self.deployed_at.isoformat(), "by_rollback": self.by_rollback}
+
 
 class Evidence(BaseModel):
     stacktrace: str | None = None
