@@ -61,7 +61,7 @@ Secrets Manager `maemusae/ops`에 넣고 External Secrets로 옮깁니다.
 | `ALERTMANAGER_TOKEN` | api. 같은 값을 monitoring namespace의 Alertmanager Secret에도 넣는다 |
 | `SECURITY_REPORT_TOKEN` | api. 같은 값을 kube-bench Job에도 넣는다. GitHub Actions에는 넣지 않는다 |
 | `OPENAI_API_KEY` | worker. OpenAI 실제 키가 아니라 LiteLLM 가상 키(Secrets Manager `watchnyang/ops-llm-key`). `OPENAI_BASE_URL=http://litellm.watchnyang.svc:4000` 과 같이 준다 |
-| `ACTOR_HMAC_KEY` | approvals. 이벤트 로그에 승인한 사람을 Discord ID 대신 가명(`op_v1_...`)으로 남기는 키 |
+| `ACTOR_HMAC_KEY` | approvals. 이벤트 로그에 승인한 사람을 Discord ID 대신 가명(`op_v1_` 뒤 64자, SPEC 공통 이벤트 형식의 가명 규칙)으로 남기는 키. 32자 이상 |
 | `DISCORD_BOT_TOKEN` | worker, approvals |
 | `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY` | 롤백 App. api(배포 이력 읽기), worker(롤백 PR 열기), approvals(merge) |
 | `CODE_APP_ID`, `CODE_APP_INSTALLATION_ID`, `CODE_APP_PRIVATE_KEY` | 코드 읽기 App. worker(SERVICE 소스 읽기) |

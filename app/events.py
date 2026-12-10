@@ -121,6 +121,17 @@ class Event:
             raise ValueError(f"unknown event: {self.name}")
 
 
+def pseudonym_ref(key: bytes, tenant_id: str, kind: str, raw: str, key_version: str = "v1") -> str:
+    """SPEC 공통 이벤트 형식의 가명. SERVICE app/audit/service.py hmac_ref 와 같은 방법이다.
+
+    HMAC 입력은 JSON 배열 ["audit", tenant_id, 종류, 앞뒤 공백 없앤 소문자 값]이고(구분자 공백 없음,
+    ASCII 밖 글자는 \\uXXXX), 결과는 HMAC-SHA256 16진수 64자 전체다. 기대값은 SPEC
+    fixtures/events/pseudonym-vectors.json 에 있다.
+    """
+    msg = json.dumps(["audit", tenant_id, kind, raw.strip().lower()], separators=(",", ":")).encode()
+    return f"{kind}_{key_version}_{hmac.new(key, msg, hashlib.sha256).hexdigest()}"
+
+
 class EventLog:
     def __init__(self, pool: ConnectionPool, *, service: str, environment: str, actor_hmac_key: str):
         self.pool = pool
@@ -130,8 +141,7 @@ class EventLog:
 
     def actor_ref(self, user_id: str) -> dict:
         """Discord 사용자 ID 를 그대로 남기지 않는다. CLI 승인(cli:이름)도 같은 방식으로 가린다."""
-        digest = hmac.new(self._actor_key, user_id.encode(), hashlib.sha256).hexdigest()[:16]
-        return {"ref": f"op_v1_{digest}"}
+        return {"ref": pseudonym_ref(self._actor_key, TENANT_ID, "op", user_id)}
 
     def emit(self, ev: Event) -> dict | None:
         """남긴 JSON. 같은 event_id 가 이미 남아 있으면 None."""
