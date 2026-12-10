@@ -1,11 +1,12 @@
 """인프라 이벤트 로그. 장애 화면 히스토리와 Loki 로 가는 JSON 줄이 설계(watchnyang-infra-events)와 같은지 본다."""
 import json
+import re
 from datetime import datetime, timezone
 
 import pytest
 
 from app.approvals import handle_click
-from app.events import EVENTS, Event
+from app.events import EVENTS, Event, pseudonym_ref
 from app.worker import process
 from tests.conftest import INFRA_ROLE
 from tests.test_pipeline import drain, evidence, post  # noqa: F401 - evidence 는 fixture
@@ -95,7 +96,7 @@ def test_clicks_are_recorded_with_a_pseudonym(container, github):
     denied, approved, merged = (r["detail_body"] for r in rows)
     assert denied["reason_code"] == "not_allowed" and denied["outcome"] == "failure"
     assert approved["action"]["result"] == "merged" and merged["action"]["pr"] == approved["action"]["pr"]
-    assert denied["actor"]["ref"].startswith("op_v1_") and denied["actor"] != approved["actor"]
+    assert re.fullmatch(r"op_v1_[0-9a-f]{64}", denied["actor"]["ref"]) and denied["actor"] != approved["actor"]
     assert "U-DEV" not in json.dumps(denied) and "U-ALICE" not in json.dumps(approved)
 
 
@@ -110,3 +111,16 @@ def test_registry_matches_the_design():
     assert len(EVENTS) == 24 and all(name.startswith("inf.") for name in EVENTS)
     with pytest.raises(ValueError):
         Event("inf.not.a.thing", "x")
+
+
+# SPEC fixtures/events/pseudonym-vectors.json 의 운영자 항목. SPEC 이 바뀌면 같이 바꾼다
+PSEUDONYM_VECTORS = [
+    ("123456789012345678", "op_v1_a036e58af8514bbd388a90a0f2e6e45d500d2d1f68beb970348ffae518a3111b"),
+    ("cli:김민규", "op_v1_4ce254a6e5b54bcec94f0f0dac1d4e1309e73b0f2c15b0533d504bbe8ec776d2"),
+]
+
+
+@pytest.mark.parametrize("raw,ref", PSEUDONYM_VECTORS)
+def test_actor_pseudonym_matches_spec_vectors(raw, ref):
+    key = b"watchnyang-spec-test-key-not-a-secret-v1"
+    assert pseudonym_ref(key, "watchnyang-default", "op", raw) == ref
