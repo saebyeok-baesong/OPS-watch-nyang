@@ -37,6 +37,14 @@ class CostTracker:
             conn.execute("INSERT INTO llm_calls (subject, task, model, usd, cache_hit) VALUES (%s, %s, 'cache', 0, true)",
                          (subject, task))
 
+    def calls(self, subject: str) -> list[dict]:
+        with self.pool.connection() as conn:
+            return conn.execute(
+                """SELECT id, task, model, tokens_in, tokens_out, usd, cache_hit, created_at
+                   FROM llm_calls WHERE subject = %s ORDER BY id""",
+                (subject,),
+            ).fetchall()
+
     def summary(self, subject: str) -> dict:
         with self.pool.connection() as conn:
             rows = conn.execute(

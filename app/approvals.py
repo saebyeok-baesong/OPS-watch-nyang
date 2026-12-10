@@ -9,6 +9,7 @@ import logging
 
 from app.container import Container
 from app.discord import cards
+from app.events import Event
 from app.rollback import Approval, Status, approve, short
 
 log = logging.getLogger("approvals")
@@ -25,9 +26,31 @@ PUBLIC_TITLE = {Status.MERGED: "✅ 롤백 PR merge", Status.FAILED: "❌ 롤백
                 Status.REJECTED: "🚫 롤백 거부"}
 
 
+# 승인 결과 -> reason_code. MERGED 는 사유가 없다
+REASON = {Status.NOT_ALLOWED: "not_allowed", Status.UNKNOWN: "unknown_incident", Status.NO_PROPOSAL: "no_proposal",
+          Status.ALREADY: "already", Status.STALE: "stale", Status.REJECTED: "diff_problem", Status.FAILED: "merge_failed"}
+
+
+def record_click(c: Container, incident_id: str, approver: str, result: Approval) -> None:
+    """클릭마다 한 줄(권한 없음 포함). merge 와 거부는 따로 한 줄 더."""
+    known = None if result.status is Status.UNKNOWN else incident_id
+    actor = c.events.actor_ref(approver)
+    action = {"type": "rollback", "result": str(result.status), **({"pr": result.pr.number} if result.pr else {})}
+    c.events.emit(Event("inf.rollback.clicked", "롤백 승인 클릭", known, actor=actor, action=action, actor_label="운영자",
+                        outcome="success" if result.status is Status.MERGED else "failure",
+                        reason_code=REASON.get(result.status), meta={"incident": incident_id} if known is None else {}))
+    if result.status is Status.MERGED:
+        c.events.emit(Event("inf.rollback.merged", f"롤백 PR #{result.pr.number} merge", incident_id, key="rollback:merged",
+                            actor=actor, action=action))
+    elif result.status is Status.REJECTED:
+        c.events.emit(Event("inf.rollback.refused", f"롤백 PR #{result.pr.number} merge 거부", incident_id,
+                            key="rollback:refused", outcome="failure", reason_code="diff_problem", actor=actor, action=action))
+
+
 def handle_click(c: Container, incident_id: str, user_id: str, roles: list[str], channel_id: str, message_id: str) -> tuple[Status, str]:
     """돌려주는 문자열은 누른 사람에게만 보일 답이다(조치가 실행됐으면 빈 문자열)."""
     result = approve(c.store, c.infra, incident_id, user_id, roles, c.settings.discord_approver_role_ids)
+    record_click(c, incident_id, user_id, result)
     return result.status, _announce(c, result, f"<@{user_id}>", channel_id, message_id)
 
 
@@ -47,6 +70,7 @@ def approve_from_cli(c: Container, incident_id: str, operator: str) -> Approval:
     """Discord 없이 승인한다. 역할 확인 대신 이 컨테이너에 명령을 넣을 수 있는 권한을 승인 권한으로 본다.
     그 권한이면 롤백 App 키도 읽을 수 있어서 역할 확인이 더 막아 주는 것이 없다."""
     result = approve(c.store, c.infra, incident_id, f"cli:{operator}", [CLI_ROLE], [CLI_ROLE])
+    record_click(c, incident_id, f"cli:{operator}", result)
     record = c.store.get(incident_id)
     channel, message = (record.card_channel_id, record.card_message_id) if record else ("", "")
     _announce(c, result, f"`cli:{operator}`", channel or "", message or "")

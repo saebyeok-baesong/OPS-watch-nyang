@@ -17,6 +17,7 @@ from app.alerts import Alert, AlertmanagerPayload, Need
 from app.container import Container
 from app.core.fingerprint import fingerprint
 from app.deploys import ImagesFileError, deploy_from_history
+from app.events import Event
 from app.incident import AnalyzeJob, Deploy, Evidence, Incident, ResolvedJob
 from app.security.findings import SecurityReportIn, Source, parse
 
@@ -37,14 +38,29 @@ def collect_evidence(c: Container, alert: Alert, now: datetime) -> Evidence:
     return ev
 
 
-def last_deploy(c: Container, app: str) -> Deploy | None:
+def last_deploy(c: Container, app: str) -> tuple[Deploy | None, str | None]:
+    """(직전 배포, 조회 실패 코드)."""
     if c.infra is None:
-        return None
+        return None, None
     try:
-        return deploy_from_history(app, c.infra.history(c.settings.deploy_history_depth))
+        return deploy_from_history(app, c.infra.history(c.settings.deploy_history_depth)), None
     except (httpx.HTTPError, ImagesFileError) as e:
         log.warning("deploy history of %s failed: %s", app, e)
-        return None
+        return None, "INFRA_HISTORY_" + ("HTTP" if isinstance(e, httpx.HTTPError) else "INVALID")
+
+
+def alert_fields(alert: Alert) -> dict:
+    """이벤트의 alert, target 값. target 은 Loki 라벨과 같은 이름이다."""
+    target = {"cluster": alert.labels.get("cluster"), "namespace": alert.namespace, "app": alert.app,
+              "container": alert.labels.get("container"), "pod": alert.labels.get("pod")}
+    return {"alert": {"name": alert.name, "fingerprint": alert.fingerprint, "severity": alert.labels.get("severity", "unknown"),
+                      "status": alert.status},
+            "target": {k: v for k, v in target.items() if v}}
+
+
+def severity_level(alert: Alert) -> str:
+    return "ERROR" if alert.labels.get("severity") == "critical" else "WARN"
+
 
 
 def accept(c: Container, inc: Incident) -> tuple[str, bool]:
@@ -95,20 +111,46 @@ def create_app(container: Container | None = None) -> FastAPI:
         accepted, deduplicated, already_open, resolved = [], [], [], []
         now = datetime.now(timezone.utc)
         for alert in payload.alerts:
+            fields = alert_fields(alert)
+            # Alertmanager 는 해소 전까지 같은 알림을 다시 보낸다. 같은 알림(지문, 시작 시각)은 한 행만 남긴다
+            same_alert = f"{alert.fingerprint}:{alert.starts_at.isoformat()}"
             if alert.status == "resolved":
                 for incident_id in c.store.resolve_alert(alert.fingerprint, alert.ends_at or now):
                     c.queue.enqueue(ResolvedJob(incident_id=incident_id, resolved_at=alert.ends_at or now))
+                    c.events.emit(Event("inf.alert.resolved", "경보 해소", incident_id, key="resolved",
+                                        occurred_at=alert.ends_at or now, **fields))
                     resolved.append(incident_id)
                 continue
             if open_id := c.store.open_alert_incident(alert.fingerprint):
+                c.events.emit(Event("inf.alert.deduplicated", "해소 전 같은 경보", open_id, key=same_alert,
+                                    meta={"deduplicated": True, "reason": "open"}, **fields))
                 already_open.append(open_id)
                 continue
+            deploy, deploy_error = last_deploy(c, alert.app)
             inc = Incident(alertname=alert.name, alert_fingerprint=alert.fingerprint, app=alert.app, namespace=alert.namespace,
                            severity=alert.labels.get("severity", "unknown"), message=alert.summary,
-                           occurred_at=alert.starts_at, evidence=collect_evidence(c, alert, now),
-                           deploy=last_deploy(c, alert.app))
+                           occurred_at=alert.starts_at, evidence=collect_evidence(c, alert, now), deploy=deploy)
             incident_id, dup = accept(c, inc)
-            (deduplicated if dup else accepted).append(incident_id)
+            if dup:
+                c.events.emit(Event("inf.alert.deduplicated", "같은 지문의 장애가 처리 중", incident_id, key=same_alert,
+                                    meta={"deduplicated": True, "reason": "fingerprint"}, **fields))
+                deduplicated.append(incident_id)
+                continue
+            level = severity_level(alert)
+            ev = inc.evidence
+            c.events.emit(Event("inf.alert.received", f"{alert.name} 경보", incident_id, key=same_alert, level=level,
+                                occurred_at=alert.starts_at, summary=alert.summary[:200], request_id=ev.request_id,
+                                deploy=deploy and deploy.event_fields(), meta={"alerts_in_group": len(payload.alerts), "deduplicated": False},
+                                **fields))
+            c.events.emit(Event("inf.incident.opened", "장애 접수", incident_id, key="opened", level=level, **fields))
+            c.events.emit(Event("inf.evidence.collected", "근거 수집", incident_id, key="collected", request_id=ev.request_id,
+                                deploy=deploy and deploy.event_fields(), **fields,
+                                meta={"stacktrace": ev.stacktrace is not None, "pod_logs": ev.pod_logs is not None,
+                                      "pod_events": len(ev.pod_events), "deploy": deploy is not None}))
+            if deploy_error:
+                c.events.emit(Event("inf.evidence.lookup_failed", "직전 배포 조회 실패", incident_id, key="lookup:deploy",
+                                    outcome="failure", error_code=deploy_error, **fields))
+            accepted.append(incident_id)
         return {"accepted": accepted, "deduplicated": deduplicated, "already_open": already_open, "resolved": resolved}
 
     @app.post("/api/v1/security/{source}", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(security_auth)])

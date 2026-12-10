@@ -14,6 +14,12 @@ class Settings(BaseSettings):
     security_report_token: str = "change-me-too"
     dedupe_ttl_sec: int = 600
 
+    # 이벤트 로그(app/events.py). 프로세스마다 SERVICE_NAME 을 다르게 준다(watchnyang-ops-api, -worker, -approvals)
+    service_name: str = "watchnyang-ops-api"
+    environment: str = "development"
+    # 승인한 사람의 Discord ID 를 가명(op_v1_...)으로 바꾸는 HMAC 키
+    actor_hmac_key: str = "change-me-actor"
+
     # 큐
     redis_url: str = "redis://localhost:6379/0"
     queue_stream: str = "incidents"
