@@ -38,7 +38,8 @@ def run_graph(c: Container, job: AnalyzeJob) -> tuple[dict, list[str]]:
     if snapshot and snapshot.values.get("report"):
         # 그래프는 끝났고 저장이나 메시지 게시 전에 워커가 죽었다
         return snapshot.values, ["(완료)"]
-    initial = {"incident_id": job.incident_id, "incident": job.incident.model_dump(mode="json"), "fingerprint": job.fingerprint}
+    initial = {"incident_id": job.incident_id, "incident": job.incident.model_dump(mode="json"), "fingerprint": job.fingerprint,
+               "record": c.store.llm_context(job.incident_id)}
     return c.graph.invoke(initial, config), []
 
 

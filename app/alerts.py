@@ -14,6 +14,7 @@ class Need(StrEnum):
 
 @dataclass(frozen=True)
 class AlertKind:
+    title: str                  # 장애 제목. "{앱} {title}" (LLM 입력, 장애 화면)
     target_labels: tuple[str, ...]
     needs: frozenset[Need] = frozenset()
     rollback: bool = False      # 배포 직후에 났으면 직전 이미지로 롤백을 제안한다
@@ -22,14 +23,14 @@ class AlertKind:
 POD = ("container", "pod")
 # 알림 이름과 라벨은 docs/alerting.md의 규칙과 맞춘다. 바꿀 곳은 이 표 하나다
 ALERT_KINDS: dict[str, AlertKind] = {
-    "MaemusaeUnhandledException": AlertKind(("app", "container"), frozenset({Need.STACKTRACE}), rollback=True),
-    "MaemusaeHighErrorRate": AlertKind(("app", "container"), frozenset({Need.STACKTRACE}), rollback=True),
-    "KubePodCrashLooping": AlertKind(POD, frozenset({Need.POD_LOGS, Need.POD_EVENTS}), rollback=True),
-    "KubePodOOMKilled": AlertKind(POD, frozenset({Need.POD_LOGS, Need.POD_EVENTS})),
+    "MaemusaeUnhandledException": AlertKind("처리하지 못한 예외", ("app", "container"), frozenset({Need.STACKTRACE}), rollback=True),
+    "MaemusaeHighErrorRate": AlertKind("5xx 비율 급증", ("app", "container"), frozenset({Need.STACKTRACE}), rollback=True),
+    "KubePodCrashLooping": AlertKind("Pod 재시작 반복", POD, frozenset({Need.POD_LOGS, Need.POD_EVENTS}), rollback=True),
+    "KubePodOOMKilled": AlertKind("메모리 부족(OOMKilled)", POD, frozenset({Need.POD_LOGS, Need.POD_EVENTS})),
     # 준비 상태(DB 연결) 실패는 이미지를 되돌려도 낫지 않는다
-    "MaemusaeApiNotReady": AlertKind(("app", "container"), frozenset({Need.STACKTRACE})),
+    "MaemusaeApiNotReady": AlertKind("준비 상태 실패", ("app", "container"), frozenset({Need.STACKTRACE})),
 }
-DEFAULT_KIND = AlertKind(("app", "container", "service", "pod", "namespace"))
+DEFAULT_KIND = AlertKind("경보", ("app", "container", "service", "pod", "namespace"))
 
 
 def _parse_time(value: str | None) -> datetime | None:
