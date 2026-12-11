@@ -79,7 +79,7 @@ class Settings(BaseSettings):
     code_app_id: str = ""
     code_app_installation_id: str = ""
     code_app_private_key: str = ""
-    service_repo: str = "saebyeok-baesong/SERVICE-watch-nyang"
+    service_repo: str = "saebyeok-baesong/SERVICE-maemusae"
     service_ref: str = "main"
     # 앱 -> SERVICE 레포 안 소스 디렉터리. 영향 범위가 Python만 보므로 지금은 api만. web(frontend, TS)은 나중에 더한다
     service_source_dirs: dict[str, str] = Field(default_factory=lambda: {"api": "backend"})

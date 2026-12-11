@@ -2,7 +2,7 @@
 set -euo pipefail
 
 DEMO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SERVICE_DIR="${SERVICE_DIR:-$DEMO/../../SERVICE-watch-nyang}"
+SERVICE_DIR="${SERVICE_DIR:-$DEMO/../../SERVICE-maemusae}"
 
 if [ -f "$DEMO/.env" ]; then
   set -a; . "$DEMO/.env"; set +a
