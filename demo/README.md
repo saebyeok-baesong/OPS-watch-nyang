@@ -16,12 +16,12 @@
 
 ## 폴더 배치
 
-SERVICE 레포를 OPS 레포 옆에 둡니다. 다른 곳에 있으면 `SERVICE_DIR=/경로/SERVICE-watch-nyang`으로 알려 줍니다. SERVICE 레포는 고치지 않고 `backend/Dockerfile`로 이미지만 만듭니다.
+SERVICE 레포를 OPS 레포 옆에 둡니다. 다른 곳에 있으면 `SERVICE_DIR=/경로/SERVICE-maemusae`으로 알려 줍니다. SERVICE 레포는 고치지 않고 `backend/Dockerfile`로 이미지만 만듭니다.
 
 ```text
 saebyeok-baesong/
   OPS-watch-nyang/      이 레포. demo/에서 실행
-  SERVICE-watch-nyang/  backend/Dockerfile을 빌드한다
+  SERVICE-maemusae/  backend/Dockerfile을 빌드한다
 ```
 
 ## 한 번에 띄우기와 내리기
