@@ -45,11 +45,11 @@ wait_quiet() {
 
 # 장애 하나의 요약. 카드 원문은 ops-worker 로그의 [discord disabled] 줄에 있다
 show_incident() {
-  dc exec -T ops-postgres psql -U ops -d incident -xq -c "SELECT id, alertname, status, category, needs_code_fix,
+  dc exec -T ops-postgres psql -U ops -d incident -xq -c "SELECT incident_id, display_id, alertname, status, category, needs_code_fix,
     occurred_at, created_at AS accepted_at, finished_at AS card_at, result->'rollback_pr'->>'url' AS rollback_pr,
-    result->>'context_doc_ids' AS runbooks FROM incidents WHERE id = '$1'"
+    result->>'context_doc_ids' AS runbooks FROM inf_incident_info WHERE incident_id = '$1'"
   echo "--- 보고 ---"
-  sql "SELECT report FROM incidents WHERE id = '$1'"
+  sql "SELECT report FROM inf_incident_info WHERE incident_id = '$1'"
 }
 
 # 롤백 승인. AUTO_APPROVE=1이면 바로, Discord 봇이 있으면 버튼을 기다리고, 아니면 Enter를 기다려 CLI로 승인한다
@@ -57,7 +57,7 @@ approve() {
   local id="$1"
   if [ "${AUTO_APPROVE:-0}" != 1 ] && [ -n "${DISCORD_BOT_TOKEN:-}" ]; then
     say "Discord 메시지의 롤백 승인 버튼을 누르세요(승인 역할 필요)"
-    wait_for "Discord 승인" 600 sql "SELECT status FROM actions WHERE incident_id = '$id' AND finished_at IS NOT NULL" >/dev/null
+    wait_for "Discord 승인" 600 sql "SELECT status FROM inf_action WHERE incident_id = '$id' AND finished_at IS NOT NULL" >/dev/null
     return
   fi
   if [ "${AUTO_APPROVE:-0}" != 1 ]; then

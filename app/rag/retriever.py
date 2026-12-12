@@ -78,16 +78,16 @@ class Retriever:
         params |= {"v": to_pgvector(self.embedder.embed([query])[0]), "q": query, "n": CANDIDATES, "k": top_k, "rrf": RRF_K}
         keyword = f"""
             SELECT id, row_number() OVER (ORDER BY word_similarity(%(q)s, content) DESC) AS r
-            FROM documents WHERE {where} AND word_similarity(%(q)s, content) > 0
+            FROM inf_document WHERE {where} AND word_similarity(%(q)s, content) > 0
             ORDER BY word_similarity(%(q)s, content) DESC LIMIT %(n)s""" if self.keyword else "SELECT NULL::bigint AS id, NULL::bigint AS r WHERE false"
         sql = f"""
             WITH vec AS (
               SELECT id, row_number() OVER (ORDER BY embedding <=> %(v)s::vector) AS r
-              FROM documents WHERE {where} ORDER BY embedding <=> %(v)s::vector LIMIT %(n)s
+              FROM inf_document WHERE {where} ORDER BY embedding <=> %(v)s::vector LIMIT %(n)s
             ), kw AS ({keyword})
             SELECT d.doc_id, d.content, d.service, d.category, d.doc_type,
                    coalesce(1.0 / (%(rrf)s + vec.r), 0) + coalesce(1.0 / (%(rrf)s + kw.r), 0) AS score
-            FROM documents d LEFT JOIN vec ON vec.id = d.id LEFT JOIN kw ON kw.id = d.id
+            FROM inf_document d LEFT JOIN vec ON vec.id = d.id LEFT JOIN kw ON kw.id = d.id
             WHERE vec.id IS NOT NULL OR kw.id IS NOT NULL
             ORDER BY score DESC, d.id LIMIT %(k)s"""
         with self.db.connection() as conn:

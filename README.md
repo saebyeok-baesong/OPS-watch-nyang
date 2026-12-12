@@ -130,7 +130,7 @@ flowchart LR
 ## 지키는 것
 
 - 같은 장애는 한 번만 분석합니다. 지문 중복 제거(Redis, 10분)와 열린 알림 확인(같은 Alertmanager fingerprint가 해소 전이면 새 장애를 만들지 않음)이 함께 막습니다.
-- 같은 장애의 롤백은 한 번만 merge합니다. `actions (incident_id, action)` unique 제약이 동시 클릭도 막습니다.
+- 같은 장애의 롤백은 한 번만 merge합니다. `inf_action (incident_id, action)` unique 제약이 동시 클릭도 막습니다.
 - merge 직전에 다시 확인합니다. `images.yaml`의 그 앱 이미지가 제안 때와 다르거나 PR에 커밋이 더해졌으면 merge하지 않습니다.
 - 롤백 App은 리뷰 없이 merge하므로 PR 모양도 확인합니다. base가 `main`이 아니거나, `images.yaml` 말고 다른 파일이 바뀌었거나, 그 앱 한 줄 말고 다른 줄이 바뀌었으면 merge하지 않고 메시지에 거부 사유를 답니다.
 - 봇이 되돌린 배포 뒤의 장애에는 롤백을 다시 제안하지 않습니다. 직전 이미지가 방금 되돌린 나쁜 이미지이기 때문입니다.

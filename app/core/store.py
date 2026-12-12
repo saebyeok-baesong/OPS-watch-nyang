@@ -37,44 +37,52 @@ class IncidentStore:
         return existing.decode() if isinstance(existing, bytes) else existing
 
     def create(self, incident_id: str, fp: str, inc: Incident) -> None:
-        with self.pool.connection() as conn:
+        with self.pool.connection() as conn, conn.transaction():
+            # 동시에 접수해도 같은 번호가 나오지 않게 커밋까지 채번을 한 줄로 세운다
+            conn.execute("SELECT pg_advisory_xact_lock(hashtext('inf_incident_info.display_id'))")
+            row = conn.execute(
+                """SELECT to_char(now() AT TIME ZONE 'Asia/Seoul', 'YYYYMMDD') AS day,
+                          coalesce(max(split_part(display_id, '-', 3)::int), 0) + 1 AS n
+                   FROM inf_incident_info
+                   WHERE display_id LIKE 'INF-' || to_char(now() AT TIME ZONE 'Asia/Seoul', 'YYYYMMDD') || '-%'""",
+            ).fetchone()
             conn.execute(
-                """INSERT INTO incidents (id, fingerprint, alertname, alert_fingerprint, app, namespace, severity, message,
-                                          occurred_at, incident, status)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'queued')""",
-                (incident_id, fp, inc.alertname, inc.alert_fingerprint, inc.app, inc.namespace, inc.severity, inc.message,
-                 inc.occurred_at, Jsonb(inc.model_dump(mode="json"))),
+                """INSERT INTO inf_incident_info (incident_id, display_id, fingerprint, alertname, alert_fingerprint, app,
+                                                  namespace, severity, message, occurred_at, incident, status)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'queued')""",
+                (incident_id, f"INF-{row['day']}-{row['n']:02d}", fp, inc.alertname, inc.alert_fingerprint, inc.app,
+                 inc.namespace, inc.severity, inc.message, inc.occurred_at, Jsonb(inc.model_dump(mode="json"))),
             )
 
     def open_alert_incident(self, alert_fingerprint: str) -> str | None:
         """같은 알림의 장애가 아직 해소되지 않았으면 그 ID. Alertmanager는 해소 전까지 같은 알림을 다시 보낸다."""
         with self.pool.connection() as conn:
             row = conn.execute(
-                """SELECT id FROM incidents WHERE alert_fingerprint = %s AND alert_resolved_at IS NULL
+                """SELECT incident_id FROM inf_incident_info WHERE alert_fingerprint = %s AND alert_resolved_at IS NULL
                    ORDER BY created_at DESC LIMIT 1""",
                 (alert_fingerprint,),
             ).fetchone()
-        return row["id"] if row else None
+        return row["incident_id"] if row else None
 
     def resolve_alert(self, alert_fingerprint: str, resolved_at: datetime) -> list[str]:
         """처음 해소로 바뀐 장애 ID. 해소 알림이 다시 와도 빈 목록이다."""
         with self.pool.connection() as conn:
             rows = conn.execute(
-                """UPDATE incidents SET alert_resolved_at = %s
-                   WHERE alert_fingerprint = %s AND alert_resolved_at IS NULL RETURNING id""",
+                """UPDATE inf_incident_info SET alert_resolved_at = %s
+                   WHERE alert_fingerprint = %s AND alert_resolved_at IS NULL RETURNING incident_id""",
                 (resolved_at, alert_fingerprint),
             ).fetchall()
-        return [r["id"] for r in rows]
+        return [r["incident_id"] for r in rows]
 
     def set_status(self, incident_id: str, status: str, *, report: str | None = None, **result) -> None:
         cls = result.get("classification") or {}
         with self.pool.connection() as conn:
             conn.execute(
-                """UPDATE incidents SET status = %s, updated_at = now(), report = coalesce(%s, report),
+                """UPDATE inf_incident_info SET status = %s, updated_at = now(), report = coalesce(%s, report),
                      category = coalesce(%s, category), needs_code_fix = coalesce(%s, needs_code_fix),
                      result = result || %s,
                      finished_at = CASE WHEN %s THEN now() ELSE finished_at END
-                   WHERE id = %s""",
+                   WHERE incident_id = %s""",
                 (status, report, cls.get("category"), cls.get("needs_code_fix"), Jsonb(result), status in TERMINAL,
                  incident_id),
             )
@@ -82,25 +90,25 @@ class IncidentStore:
     def get(self, incident_id: str) -> IncidentRecord | None:
         with self.pool.connection() as conn:
             row = conn.execute(
-                """SELECT id, status, fingerprint, incident, result, card_channel_id, card_message_id, alert_resolved_at
-                   FROM incidents WHERE id = %s""",
+                """SELECT incident_id, status, fingerprint, incident, result, card_channel_id, card_message_id, alert_resolved_at
+                   FROM inf_incident_info WHERE incident_id = %s""",
                 (incident_id,),
             ).fetchone()
         if not row:
             return None
-        return IncidentRecord(row["id"], row["status"], row["fingerprint"], Incident.model_validate(row["incident"]),
+        return IncidentRecord(row["incident_id"], row["status"], row["fingerprint"], Incident.model_validate(row["incident"]),
                               row["result"], row["card_channel_id"], row["card_message_id"], row["alert_resolved_at"])
 
     def set_card(self, incident_id: str, channel_id: str, message_id: str) -> None:
         with self.pool.connection() as conn:
-            conn.execute("UPDATE incidents SET card_channel_id = %s, card_message_id = %s WHERE id = %s",
+            conn.execute("UPDATE inf_incident_info SET card_channel_id = %s, card_message_id = %s WHERE incident_id = %s",
                          (channel_id, message_id, incident_id))
 
     def start_action(self, incident_id: str, action: str, target: str, approver: str) -> bool:
         """처음 승인이면 True. 같은 장애의 같은 조치는 한 번만 실행한다(두 사람이 동시에 눌러도)."""
         with self.pool.connection() as conn:
             row = conn.execute(
-                """INSERT INTO actions (incident_id, action, target, approver, status)
+                """INSERT INTO inf_action (incident_id, action, target, approver, status)
                    VALUES (%s, %s, %s, %s, 'running')
                    ON CONFLICT (incident_id, action) DO NOTHING RETURNING id""",
                 (incident_id, action, target, approver),
@@ -110,13 +118,13 @@ class IncidentStore:
     def finish_action(self, incident_id: str, action: str, status: str, detail: str) -> None:
         with self.pool.connection() as conn:
             conn.execute(
-                "UPDATE actions SET status = %s, detail = %s, finished_at = now() WHERE incident_id = %s AND action = %s",
+                "UPDATE inf_action SET status = %s, detail = %s, finished_at = now() WHERE incident_id = %s AND action = %s",
                 (status, detail, incident_id, action),
             )
 
     def actions(self, incident_id: str) -> list[dict]:
         with self.pool.connection() as conn:
             return conn.execute(
-                "SELECT action, target, approver, status, detail, approved_at, finished_at FROM actions WHERE incident_id = %s",
+                "SELECT action, target, approver, status, detail, approved_at, finished_at FROM inf_action WHERE incident_id = %s",
                 (incident_id,),
             ).fetchall()

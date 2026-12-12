@@ -22,7 +22,7 @@ TLA+/TLC를 쓰는 이유: 여기서 깨지는 버그는 워커 종료, Redis �
 | `NoSilentDrop` | 큐가 메시지를 XACK 하면 장애 알림이 올라가 있다 | 접수된 장애가 Discord에 아무것도 남기지 않는다 |
 | `ButtonWorks` | 올라간 롤백 버튼이 가리키는 장애 기록에는 `rollback_pr`이 있다 | 버튼을 눌러도 "실행할 수 있는 조치가 없습니다"가 나온다 |
 | `ExecuteOnce` | 장애 하나의 롤백 `_merge`는 한 번만 돈다 | 동시에 누른 두 사람이 둘 다 merge를 시도한다 |
-| `NoStuckApproval` | `actions`가 `running`이면 그 승인은 아직 돌고 있다 | 승인이 영원히 "실행 중"에 걸려 다시 누를 수 없다 |
+| `NoStuckApproval` | `inf_action`이 `running`이면 그 승인은 아직 돌고 있다 | 승인이 영원히 "실행 중"에 걸려 다시 누를 수 없다 |
 
 ## 주입하는 장애
 
@@ -44,7 +44,7 @@ TLA+/TLC를 쓰는 이유: 여기서 깨지는 버그는 워커 종료, Redis �
 | F1 | 통과(2026-11-26 고침) | LLM 오류 + 실패 경로 어디서든 워커 종료(게시와 `set_card` 사이 포함) | 고치기 전에는 `dead_letter`가 XACK한 뒤에 실패 알림을 올려서, 그 사이에 죽으면 장애가 DLQ에만 가고 Discord에는 아무것도 없었다. 지금은 알림을 올리고 `set_card`로 남긴 뒤 DLQ로 보낸다 | `test_F1_*` |
 | F2 | `CardOnce` 깨짐 | 붙잡기 끊김 | 두 워커가 같이 처리하고 둘 다 `card_message_id`가 없다고 읽어 알림이 둘 올라간다 | `test_F2_*` (xfail) |
 | F3 | `ButtonWorks` 깨짐 | 붙잡기 끊김 + GitHub 오류 | w2가 기록을 읽고, w1이 PR을 열어 버튼 알림을 올린 뒤, w2의 PR 열기가 실패해 `rollback_pr: null`로 덮어쓴다. 버튼을 누르면 `NO_PROPOSAL` | `test_F3_*` (xfail) |
-| F4 | `NoStuckApproval` 깨짐 | 승인 봇 강제 종료 | `actions`가 `running`으로 남아 다시 눌러도 `ALREADY`. 롤백은 사람이 INFRA PR을 직접 merge해야 한다 | `test_F4_*` (xfail) |
+| F4 | `NoStuckApproval` 깨짐 | 승인 봇 강제 종료 | `inf_action`이 `running`으로 남아 다시 눌러도 `ALREADY`. 롤백은 사람이 INFRA PR을 직접 merge해야 한다 | `test_F4_*` (xfail) |
 | K1 | `CardOnce` 깨짐 | 게시와 `set_card` 사이 워커 종료 | 알림이 두 번 간다. `worker.py` 주석이 받아들인 틈이지만 README는 "한 번만"이라고 쓴다 | `test_K1_*` (xfail) |
 | M1 | `CardOnce` 깨짐 | S1과 같음, 코드 변형 `no_card_check` | `if not record.card_message_id` 를 지우면 다시 처리할 때마다 알림이 또 간다 | S1 ack 경우가 실패 |
 | M2 | `ButtonWorks` 깨짐 | S1과 같음, 코드 변형 `no_pr_reuse` | `plan_rollback`의 `previous.get("rollback_pr")` 재사용을 지우면 다시 처리할 때 GitHub 오류가 버튼을 죽인다 | `test_S1_redelivery_*` 실패 |
