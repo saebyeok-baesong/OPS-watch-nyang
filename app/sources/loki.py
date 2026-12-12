@@ -11,6 +11,7 @@ import httpx
 
 log = logging.getLogger(__name__)
 LOOKBACK = timedelta(minutes=5)
+COUNT_MAX = timedelta(hours=1)  # 오래 열린 알림이라도 세는 범위는 최근 1시간
 
 
 @dataclass(frozen=True)
@@ -36,6 +37,19 @@ class LokiClient:
             return None
         values = sorted((v for s in streams for v in s["values"]), key=lambda v: int(v[0]), reverse=True)
         return [line for _ts, line in values]
+
+    def count(self, query: str, since: datetime, until: datetime) -> int | None:
+        """조회 범위 안의 줄 수. 실패하면 None 이다(0 과 다르다)."""
+        seconds = int(min(until - (since - LOOKBACK), COUNT_MAX).total_seconds()) or 1
+        params = {"query": f"sum(count_over_time({query} [{seconds}s]))", "time": int(until.timestamp() * 1e9)}
+        try:
+            resp = self.http.get("/loki/api/v1/query", params=params)
+            resp.raise_for_status()
+            result = resp.json()["data"]["result"]
+        except (httpx.HTTPError, KeyError, ValueError) as e:
+            log.warning("loki count failed for %s: %s", query, e)
+            return None
+        return int(float(result[0]["value"][1])) if result else 0
 
     def latest_exception(self, namespace: str, container: str, since: datetime, until: datetime) -> LoggedException | None:
         query = f'{{namespace="{namespace}", container="{container}"}} | json | logger="app.error"'

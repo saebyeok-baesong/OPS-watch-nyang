@@ -7,6 +7,7 @@ class IncidentState(TypedDict, total=False):
     incident_id: str
     incident: dict
     fingerprint: str
+    record: dict          # 장애 기록 값(IncidentStore.llm_context). LLM 입력에 쓴다
 
     classification: dict
     context_docs: list[dict]

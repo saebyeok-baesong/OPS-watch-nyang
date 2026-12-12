@@ -39,8 +39,12 @@ def test_maemusae_webhook_becomes_incidents_with_evidence_and_last_deploy(contai
     assert crash.evidence.stacktrace is None and crash.evidence.pod_logs.endswith("NEXT_PUBLIC_API_BASE_URL\n")
     assert crash.evidence.pod_events == ["Pulled: Container image already present", "BackOff: Back-off restarting failed container web"]
     assert crash.deploy.previous is None, "web 이미지는 이력 안에서 바뀐 적이 없다"
-    assert queries == ['{namespace="maemusae", container="api"} | json | logger="app.error"',
+    api = '{namespace="maemusae", container="api"} | json'
+    assert queries == [f'{api} | logger="app.error"',
+                       f'sum(count_over_time({api} | logger="app.error" [3600s]))',
+                       f'sum(count_over_time({api} | logger="app.access" | status >= 500 [3600s]))',
                        '{namespace="maemusae", pod="web-7c9f8d6b5d-x2kqp"}']
+    assert (exc.evidence.exception_lines, exc.evidence.access_5xx) == (1, 0)
 
 
 def test_repeated_alert_and_resolution(container, webhook):

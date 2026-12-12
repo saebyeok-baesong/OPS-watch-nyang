@@ -1,5 +1,13 @@
 """프롬프트. 넣는 입력마다 길이 상한을 둬서 토큰 비용을 통제한다. 입력은 타입이 정해진 장애이고 출력은 문자열이다."""
+import json
+from datetime import datetime, timezone
+
+from app.alerts import ALERT_KINDS, DEFAULT_KIND
 from app.incident import Incident
+from app.llm.mask import mask
+from app.sources.loki import LOOKBACK
+
+LLM_INPUT_SCHEMA = "inf_incident_llm_input.v1"
 
 
 def clip(text: str | None, limit: int) -> str:
@@ -12,7 +20,8 @@ def clip(text: str | None, limit: int) -> str:
 
 
 CLASSIFY_SYSTEM = """너는 WatchNyang(Next.js web, FastAPI api) 장애 알림을 분류하는 SRE 보조 도구다.
-알림과 함께 온 로그, 이벤트를 보고 장애 유형을 분류하고, 애플리케이션 코드 수정이 필요한지 판단한다.
+입력은 inf_incident_llm_input.v1 JSON 이다. incident, deploy, stats, evidence 를 보고 장애 유형을 분류하고,
+애플리케이션 코드 수정이 필요한지 판단한다. 로그 속 [EMAIL] 같은 대괄호 표시는 가린 값이다.
 - code_bug: 요청 처리 중 예외, 로직 오류. 애플리케이션 코드를 고쳐야 한다.
 - config: 빠지거나 형식이 틀린 환경변수, Secret, 설정값. 기동 중 설정을 읽다 난 예외도 여기다.
 - infra: 노드, 메모리나 디스크 같은 자원 부족(OOMKilled 포함), 네트워크, RDS나 외부 연동의 지연과 타임아웃.
@@ -22,58 +31,58 @@ CLASSIFY_SYSTEM = """너는 WatchNyang(Next.js web, FastAPI api) 장애 알림�
 keywords에는 런북 검색에 쓸 단어를 3~6개 넣는다."""
 
 
-def evidence_text(inc: Incident) -> str:
-    ev = inc.evidence
-    parts = []
-    if ev.stacktrace:
-        parts.append(f"[스택트레이스 마지막 부분{f' request_id={ev.request_id}' if ev.request_id else ''}]\n{ev.stacktrace[-1500:]}")
-    if ev.pod_events:
-        parts.append("[Pod 이벤트]\n" + "\n".join(ev.pod_events[-10:]))
-    if ev.pod_logs:
-        parts.append(f"[Pod 마지막 로그]\n{ev.pod_logs[-2000:]}")
-    return "\n\n".join(parts) or "(근거 로그 없음)"
+def utc(t: datetime) -> str:
+    return t.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-def classify_user(inc: Incident) -> str:
-    return f"[앱] {inc.app}\n[알림]\n{clip(inc.message, 1500)}\n\n{evidence_text(inc)}"
+def build_inf_incident_llm_input(inc: Incident, *, record: dict, classification: dict | None = None,
+                                 context_docs: list[dict] | None = None, code: list[dict] | None = None,
+                                 budget: tuple[float, float] = (0.0, 0.0)) -> dict:
+    """분석 모델에 넘기는 장애 입력(watchnyang-infra-llm-input-spec). 로그 본문은 가린 뒤 넣는다.
+    record 는 장애 기록에서 읽는 값(IncidentStore.llm_context): display_id, status, prev_24h_incidents."""
+    ev, d = inc.evidence, inc.deploy
+    kind = ALERT_KINDS.get(inc.alertname, DEFAULT_KIND)
+    pivot = "pod" if ev.pod else "container"
+    stacktrace = mask(ev.stacktrace[-1500:]) if ev.stacktrace else None
+    return {
+        "schema": LLM_INPUT_SCHEMA,
+        "incident": {
+            "incident_id": record["display_id"], "title": f"{inc.app} {kind.title}", "alertname": inc.alertname,
+            "app": inc.app, "severity": inc.severity, "status": record["status"], "namespace": inc.namespace,
+            "occurred_at": utc(inc.occurred_at), "message": mask(clip(inc.message, 1500)),
+        },
+        "window": {"from": utc(inc.occurred_at - LOOKBACK), "to": utc(inc.received_at or inc.occurred_at),
+                   "pivot_type": pivot, "pivot_value": ev.pod if pivot == "pod" else inc.app},
+        "deploy": {
+            "image": d.image, "previous": d.previous, "deployed_at": utc(d.deployed_at),
+            "minutes_before": round((inc.occurred_at - d.deployed_at).total_seconds() / 60),
+            "commit": d.commit[:7], "by_rollback": d.by_rollback,
+        } if d else None,
+        "stats": {"exception_lines": ev.exception_lines or 0, "access_5xx": ev.access_5xx or 0,
+                  "pod_events": len(ev.pod_events), "prev_24h_incidents": record["prev_24h_incidents"]},
+        "evidence": {"stacktrace": stacktrace, "request_id": ev.request_id, "pod_events": [mask(e) for e in ev.pod_events[-10:]],
+                     "pod_logs": mask(ev.pod_logs[-2000:]) if ev.pod_logs else None},
+        "classification": {k: classification[k] for k in ("category", "needs_code_fix", "confidence", "summary")}
+        if classification else None,
+        "context_docs": [{"doc_id": c["doc_id"], "doc_type": c["doc_type"], "score": round(c["score"], 4), "text": mask(c["text"])}
+                         for c in context_docs or []],
+        "code": code or [],
+        "budget": {"limit_usd": budget[0], "spent_usd": round(budget[1], 6)},
+        "privacy": {"sanitized": True, "contains_raw_pii": False},
+    }
 
 
-ROOT_CAUSE_SYSTEM = """너는 WatchNyang의 시니어 백엔드 엔지니어다. 장애 정보, 근거 로그, 사내 런북, 스택트레이스 위치의 코드를 보고 근본 원인을 추론한다.
-코드가 없으면 추측이면 추측이라고 쓴다. evidence에는 근거가 된 로그 줄, 코드 위치, 문서를 적는다.
-suspected_files에는 고칠 파일을 제공된 코드의 ### 경로 그대로 적는다. 코드가 없으면 비운다.
-장애 직전에 배포가 있었으면 그 배포를 원인 후보로 검토하고, 그렇게 판단했으면 evidence에 이미지와 배포 시각을 적는다.
+def as_user_message(llm_input: dict) -> str:
+    return json.dumps(llm_input, ensure_ascii=False, indent=1)
+
+
+ROOT_CAUSE_SYSTEM = """너는 WatchNyang의 시니어 백엔드 엔지니어다. 입력은 inf_incident_llm_input.v1 JSON 이다.
+장애(incident), 근거(evidence, stats), 분류(classification), 사내 런북(context_docs), 스택트레이스 위치의 코드(code)를 보고 근본 원인을 추론한다.
+코드가 없어 추측이면 추측이라고 쓴다. evidence에는 근거가 된 로그 줄, 코드 위치, 문서를 적는다.
+suspected_files에는 고칠 파일을 code[].path 그대로 적는다. 코드가 없으면 비운다.
+deploy.minutes_before 가 작으면(배포 직후 장애) 그 배포를 원인 후보로 검토하고, 그렇게 판단했으면 evidence에 이미지와 배포 시각을 적는다.
+stats.prev_24h_incidents 가 있으면 같은 장애가 반복된 것이다.
 next_steps에는 담당 개발자가 바로 할 일을 적는다."""
-
-
-def deploy_text(inc: Incident) -> str:
-    d = inc.deploy
-    if not d:
-        return "(배포 정보 없음)"
-    minutes = (inc.occurred_at - d.deployed_at).total_seconds() / 60
-    when = f"장애 {minutes:.0f}분 전" if minutes >= 0 else "장애 이후 배포"
-    line = f"{d.app} 현재 이미지 {d.image}, 배포 {d.deployed_at.isoformat()} ({when}), INFRA 커밋 {d.commit[:7]}"
-    if d.previous:
-        line += f"\n직전 이미지 {d.previous}"
-    return line
-
-
-def root_cause_user(inc: Incident, classification: dict, docs: str, code: str = "") -> str:
-    return f"""[장애]
-앱: {inc.app} (namespace {inc.namespace})
-알림: {clip(inc.message, 1500)}
-
-{evidence_text(inc)}
-
-[분류] {classification['category']} - {classification['summary']}
-
-[배포 이력]
-{deploy_text(inc)}
-
-[관련 런북]
-{docs or '(검색 결과 없음)'}
-
-[스택트레이스 위치의 코드]
-{code or '(코드 없음)'}"""
 
 
 FIX_SYSTEM = """너는 장애를 고치는 수정안을 작성한다. 사람이 검토하고 SERVICE 레포에 PR로 올린다. 규칙:
@@ -89,7 +98,7 @@ def fix_user(inc: Incident, root_cause: dict, code: str, history: list[dict]) ->
     prev = "".join(f"\n--- 이전 시도 {i} (거절) ---\n[패치]\n{clip(h['patch'], 1500)}\n[사유] {h['reason']}\n"
                    for i, h in enumerate(history, 1))
     steps = "\n".join(f"- {s}" for s in root_cause.get("next_steps", []))
-    return f"""[장애] {inc.app}: {clip(inc.message, 800)}
+    return f"""[장애] {inc.app}: {mask(clip(inc.message, 800))}
 
 [근본 원인] {root_cause['root_cause']}
 [의심 위치] {root_cause.get('suspected_area', '')}

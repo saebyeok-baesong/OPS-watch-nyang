@@ -161,7 +161,7 @@ TRACE = ('Traceback (most recent call last):\n  File "/app/app/api/routes/orders
 REQUEST_ID = "3f2c9a7b1e4d4c5fa0b1c2d3e4f5a6b7"
 
 
-def loki(exc_lines: list[dict] | None = None, pod_lines: list[str] | None = None, fail: bool = False):
+def loki(exc_lines: list[dict] | None = None, pod_lines: list[str] | None = None, fail: bool = False, access_5xx: int = 0):
     seen: list[str] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -169,6 +169,9 @@ def loki(exc_lines: list[dict] | None = None, pod_lines: list[str] | None = None
         seen.append(query)
         if fail:
             return httpx.Response(503)
+        if request.url.path.endswith("/query"):
+            n = len(exc_lines or []) if "app.error" in query else access_5xx
+            return httpx.Response(200, json={"data": {"result": [{"metric": {}, "value": [1795000000, str(n)]}]}})
         lines = [json.dumps(x) for x in exc_lines or []] if "app.error" in query else list(pod_lines or [])
         base = 1795000000000000000
         values = [[str(base + i), line] for i, line in enumerate(lines)]

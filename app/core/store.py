@@ -87,6 +87,19 @@ class IncidentStore:
                  incident_id),
             )
 
+    def llm_context(self, incident_id: str) -> dict:
+        """LLM 입력(app.llm.prompts.build_inf_incident_llm_input)의 장애 기록 값."""
+        with self.pool.connection() as conn:
+            return conn.execute(
+                """SELECT i.display_id, i.status,
+                          (SELECT count(*) FROM inf_incident_info p
+                           WHERE p.fingerprint = i.fingerprint AND p.incident_id <> i.incident_id
+                             AND p.occurred_at >= i.occurred_at - interval '24 hours' AND p.occurred_at < i.occurred_at
+                          )::int AS prev_24h_incidents
+                   FROM inf_incident_info i WHERE i.incident_id = %s""",
+                (incident_id,),
+            ).fetchone()
+
     def get(self, incident_id: str) -> IncidentRecord | None:
         with self.pool.connection() as conn:
             row = conn.execute(
