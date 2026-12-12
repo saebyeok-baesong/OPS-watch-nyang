@@ -142,6 +142,8 @@ class FakeGitHub:
 
 
 class FakeDiscord:
+    enabled = True
+
     def __init__(self):
         self.posts: list[tuple[str, dict, str | None]] = []
         self.edits: list[tuple[str, str, dict]] = []

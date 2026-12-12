@@ -8,6 +8,7 @@ from app.core.queue import IncidentQueue
 from app.core.store import IncidentStore
 from app.db import checkpointer, make_pool
 from app.discord.client import DiscordClient
+from app.events import EventLog
 from app.infra import make_redis
 from app.llm.cost import CostTracker
 from app.llm.router import LLMRouter, default_model_factory
@@ -43,6 +44,11 @@ class Container:
     @cached_property
     def metrics(self) -> Metrics:
         return Metrics(self.queue)
+
+    @cached_property
+    def events(self) -> EventLog:
+        s = self.settings
+        return EventLog(self.db, service=s.service_name, environment=s.environment, actor_hmac_key=s.actor_hmac_key)
 
     @cached_property
     def store(self) -> IncidentStore:

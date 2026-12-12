@@ -1,0 +1,587 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/saebyeok-baesong/SPEC-watch-nyang/contracts/schemas/common-event-1.0.schema.json",
+  "title": "WatchNyang 공통 이벤트 형식 1.0 (고정 형태)",
+  "description": "보안 감사 로그와 인프라 이벤트가 함께 따르는 형식. 모든 이벤트가 같은 키를 모두 가진다. 값이 없으면 키를 빼지 않고 null. 설명은 contracts/common-event-format.md",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "event_id",
+    "timestamp",
+    "tenant_id",
+    "service",
+    "environment",
+    "source",
+    "category",
+    "event_name",
+    "level",
+    "outcome",
+    "request_id",
+    "incident_id",
+    "actor",
+    "error",
+    "security",
+    "infra",
+    "privacy"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "event_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "timestamp": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$"
+    },
+    "tenant_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "service": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*$",
+      "maxLength": 64
+    },
+    "environment": {
+      "enum": [
+        "production",
+        "development",
+        "local",
+        "test"
+      ]
+    },
+    "source": {
+      "enum": [
+        "application",
+        "container",
+        "cloud",
+        "collector"
+      ]
+    },
+    "category": {
+      "enum": [
+        "security",
+        "audit",
+        "infrastructure",
+        "application"
+      ]
+    },
+    "event_name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+      "maxLength": 64
+    },
+    "level": {
+      "enum": [
+        "DEBUG",
+        "INFO",
+        "WARN",
+        "ERROR",
+        "FATAL"
+      ]
+    },
+    "outcome": {
+      "enum": [
+        "success",
+        "failure",
+        "unknown"
+      ]
+    },
+    "request_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "incident_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^(INC|INF)-[0-9]{8}-[0-9]{2,3}$"
+    },
+    "actor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ref"
+      ],
+      "properties": {
+        "ref": {
+          "$ref": "#/$defs/ref"
+        }
+      },
+      "description": "사람이 한 일이면 가명, 시스템이면 ref 가 null"
+    },
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code"
+      ],
+      "properties": {
+        "code": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[A-Z][A-Z0-9_]*$",
+          "maxLength": 64
+        }
+      }
+    },
+    "security": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rule_id",
+        "subject_ref",
+        "ip_ref",
+        "session_ref",
+        "resource_type",
+        "resource_ref",
+        "failed_count",
+        "lock_threshold",
+        "revoked_count"
+      ],
+      "properties": {
+        "rule_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "subject_ref": {
+          "$ref": "#/$defs/ref"
+        },
+        "ip_ref": {
+          "$ref": "#/$defs/ref"
+        },
+        "session_ref": {
+          "$ref": "#/$defs/ref"
+        },
+        "resource_type": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "resource_ref": {
+          "$ref": "#/$defs/ref"
+        },
+        "failed_count": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "lock_threshold": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "revoked_count": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      },
+      "description": "보안 이벤트 값. 인프라 이벤트에서는 값이 모두 null"
+    },
+    "infra": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "alert",
+        "target",
+        "deploy",
+        "ai",
+        "evidence",
+        "action",
+        "elapsed_sec",
+        "reason_code",
+        "report_hash"
+      ],
+      "properties": {
+        "alert": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "fingerprint",
+            "severity",
+            "status",
+            "group_size",
+            "deduplicated"
+          ],
+          "properties": {
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "fingerprint": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "severity": {
+              "enum": [
+                "critical",
+                "warning",
+                "info",
+                "unknown",
+                null
+              ]
+            },
+            "status": {
+              "enum": [
+                "firing",
+                "resolved",
+                null
+              ]
+            },
+            "group_size": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "deduplicated": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        },
+        "target": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "cluster",
+            "namespace",
+            "app",
+            "container",
+            "pod"
+          ],
+          "properties": {
+            "cluster": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "maxLength": 63
+            },
+            "namespace": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "maxLength": 63
+            },
+            "app": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "maxLength": 63
+            },
+            "container": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "maxLength": 63
+            },
+            "pod": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "maxLength": 253
+            }
+          }
+        },
+        "deploy": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "image",
+            "previous",
+            "commit",
+            "deployed_at",
+            "by_rollback"
+          ],
+          "properties": {
+            "image": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "previous": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "commit": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "maxLength": 40
+            },
+            "deployed_at": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$"
+            },
+            "by_rollback": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        },
+        "ai": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "node",
+            "model",
+            "tokens_in",
+            "tokens_out",
+            "usd_micros",
+            "cache_hit",
+            "llm_call_id",
+            "doc_count",
+            "spent_usd_micros"
+          ],
+          "properties": {
+            "node": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "tokens_in": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "tokens_out": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "usd_micros": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "cache_hit": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "llm_call_id": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "doc_count": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "spent_usd_micros": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        },
+        "evidence": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "has_stacktrace"
+          ],
+          "properties": {
+            "has_stacktrace": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        },
+        "action": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "result",
+            "pr"
+          ],
+          "properties": {
+            "type": {
+              "enum": [
+                "rollback",
+                "fix_deploy",
+                "notify",
+                null
+              ]
+            },
+            "result": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "maxLength": 32
+            },
+            "pr": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        },
+        "elapsed_sec": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "reason_code": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "report_hash": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "description": "인프라 이벤트 값. 보안 이벤트에서는 값이 모두 null"
+    },
+    "privacy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "policy_version",
+        "key_version",
+        "status",
+        "methods"
+      ],
+      "properties": {
+        "policy_version": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "key_version": {
+          "type": "string",
+          "pattern": "^v[0-9]+$"
+        },
+        "status": {
+          "enum": [
+            "sanitized"
+          ]
+        },
+        "methods": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": {
+            "enum": [
+              "field_policy",
+              "hmac"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "ref": {
+      "description": "가명. <종류>_v<키 버전>_<HMAC-SHA256 16진수 64자>. 만드는 법은 계약 문서 \"가명 처리\". 원문은 넣지 않는다",
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[a-z]+_v[0-9]+_[0-9a-f]{64}$",
+      "maxLength": 80
+    }
+  }
+}

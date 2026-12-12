@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from jsonschema import Draft202012Validator
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -27,6 +28,13 @@ INFRA_ROLE = "R-INFRA"
 FIXTURE = ROOT / "tests" / "fixtures" / "alertmanager-webhook.json"
 # 픽스처 알림(api 예외)이 05:12:30에 시작됐다. api는 그 4분 전에 배포됐다
 DEPLOYED_AT = datetime(2026, 11, 24, 5, 8, tzinfo=timezone.utc)
+
+
+COMMON_EVENT = Draft202012Validator(json.loads((ROOT / "app/common-event-1.0.schema.json").read_text()))
+
+
+def format_errors(payload: dict) -> list[str]:
+    return [f"{'.'.join(map(str, e.absolute_path))}: {e.message}" for e in COMMON_EVENT.iter_errors(payload)]
 
 
 def settings(**overrides) -> Settings:
@@ -76,8 +84,11 @@ def container(databases, llm_calls, github, private_key) -> Container:
     truncate(c.security_db, SECURITY_TABLES)
     c.__dict__.update(discord=FakeDiscord(), infra=github.repo(private_key), loki=None, kube=None)
     yield c
+    with c.db.connection() as conn:
+        rows = conn.execute("SELECT detail_body FROM inf_incident_history").fetchall()
     c.db.close()
     c.security_db.close()
+    assert [e for r in rows for e in format_errors(r["detail_body"])] == [], "히스토리의 모든 이벤트가 공통 형식이다"
 
 
 @pytest.fixture

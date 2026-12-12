@@ -5,6 +5,8 @@ from typing import Annotated, Literal
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from app.events import Environment
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
@@ -13,6 +15,12 @@ class Settings(BaseSettings):
     alertmanager_token: str = "change-me"
     security_report_token: str = "change-me-too"
     dedupe_ttl_sec: int = 600
+
+    # 이벤트 로그(app/events.py). 프로세스마다 SERVICE_NAME 을 다르게 준다(watchnyang-ops-api, -worker, -approvals)
+    service_name: str = "watchnyang-ops-api"
+    environment: Environment = "development"
+    # 승인한 사람의 Discord ID 를 가명(op_v1_...)으로 바꾸는 HMAC 키
+    actor_hmac_key: str = "change-me-actor"
 
     # 큐
     redis_url: str = "redis://localhost:6379/0"

@@ -4,6 +4,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
+from app.events import utc_ms
+
 
 class Deploy(BaseModel):
     """알림 시점에 INFRA `images.yaml`이 가리키던 이미지와 그 직전 이미지(contracts/images-yaml.md)."""
@@ -14,6 +16,11 @@ class Deploy(BaseModel):
     deployed_at: datetime
     commit: str
     by_rollback: bool = False
+
+    def event_fields(self) -> dict:
+        """이벤트 로그의 deploy 값(app/events.py)."""
+        return {"image": self.image, "previous": self.previous, "commit": self.commit[:7],
+                "deployed_at": utc_ms(self.deployed_at), "by_rollback": self.by_rollback}
 
 
 class Evidence(BaseModel):
