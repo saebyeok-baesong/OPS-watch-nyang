@@ -19,7 +19,7 @@ from app import rollback
 from app.container import Container
 from app.core.queue import IncidentQueue
 from app.discord import cards
-from app.events import Event
+from app.events import Event, error_code, usd_micros
 from app.graph.workflow import RECURSION_LIMIT
 from app.incident import AnalyzeJob, QueueJob, ResolvedJob
 from app.llm.router import TASK_TIER, Tier
@@ -45,7 +45,6 @@ def run_graph(c: Container, job: AnalyzeJob) -> tuple[dict, list[str]]:
 # llm_calls.task -> (이벤트, 화면 제목)
 AI_EVENTS = {"classify": ("inf.ai.classified", "장애 분류"), "root_cause": ("inf.ai.root_cause_analyzed", "원인 분석"),
              "generate_fix": ("inf.ai.fix_generated", "수정안 생성")}
-CLOSE_REASON = {"budget_exceeded": "budget", "llm_unavailable": "llm_unavailable"}
 
 
 def target_of(job: AnalyzeJob) -> dict:
@@ -70,22 +69,22 @@ def emit_ai_steps(c: Container, job: AnalyzeJob, final: dict) -> None:
             actor_label="AI 고성능 모델" if heavy else "AI 경량 모델", model=call["model"], llm_call_id=call["id"],
             target=target,
             ai={"node": call["task"], "model": call["model"], "tokens_in": call["tokens_in"], "tokens_out": call["tokens_out"],
-                "usd": float(call["usd"] or 0), "cache_hit": call["cache_hit"], "llm_call_id": call["id"]},
+                "usd_micros": usd_micros(call["usd"] or 0), "cache_hit": call["cache_hit"], "llm_call_id": call["id"]},
         ))
         if call["task"] == "classify" and final.get("context_docs") is not None:
             docs = final["context_docs"]
             c.events.emit(Event("inf.ai.runbook_retrieved", "런북 검색", job.incident_id, key="runbook",
                                 occurred_at=call["created_at"], target=target,
-                                meta={"docs": len(docs), "doc_ids": [d["doc_id"] for d in docs][:5]}))
+                                ai={"doc_count": len(docs)}))
     if final["outcome"] == "budget_exceeded":
         c.events.emit(Event("inf.ai.budget_exceeded", "비용 상한으로 분석 중단", job.incident_id, key="budget",
                             outcome="failure", reason_code="budget", target=target,
-                            meta={"spent_usd": final.get("cost", {}).get("usd")}))
+                            ai={"spent_usd_micros": usd_micros(final.get("cost", {}).get("usd"))}))
 
 
 def emit_card(c: Container, incident_id: str, channel: str, message_id: str) -> None:
     if message_id:
-        c.events.emit(Event("inf.card.posted", "Discord 장애 알림", incident_id, key="card", meta={"channel": "discord"}))
+        c.events.emit(Event("inf.card.posted", "Discord 장애 알림", incident_id, key="card"))
     elif c.discord.enabled:
         c.events.emit(Event("inf.card.post_failed", "Discord 장애 알림 실패", incident_id, outcome="failure",
                             error_code="DISCORD_POST"))
@@ -122,7 +121,7 @@ def process_analyze(c: Container, msg_id: str, job: AnalyzeJob) -> dict:
         log.exception("incident %s failed", job.incident_id)
         c.store.set_status(job.incident_id, "failed", error=str(e))
         c.events.emit(Event("inf.incident.failed", "분석 실패", job.incident_id, key="failed", outcome="failure",
-                            target=target_of(job), error_code=type(e).__name__))
+                            target=target_of(job), error_code=error_code(e)))
         state = {"incident": job.incident.model_dump(mode="json"), "outcome": "failed", "error": str(e)}
         # 알림부터 올리고 DLQ로 보낸다. dead_letter가 XACK한 뒤에 죽으면 아무도 메시지를 회수하지 않아 장애가 조용히 사라진다
         record = c.store.get(job.incident_id)
@@ -154,9 +153,8 @@ def process_analyze(c: Container, msg_id: str, job: AnalyzeJob) -> dict:
     # 경보 시작부터 카드까지. Grafana 패널이 unwrap 으로 읽는다(INFRA gitops/monitoring)
     elapsed = (datetime.now(timezone.utc) - job.incident.occurred_at).total_seconds()
     c.events.emit(Event("inf.incident.closed", "분석 완료", job.incident_id, key="closed", target=target_of(job),
-                        reason_code=CLOSE_REASON.get(final["outcome"]),
-                        meta={"outcome": final["outcome"], "spent_usd": final.get("cost", {}).get("usd"),
-                              "elapsed_sec": round(elapsed, 1)}))
+                        reason_code=final["outcome"], elapsed_sec=max(0, round(elapsed)),
+                        ai={"spent_usd_micros": usd_micros(final.get("cost", {}).get("usd"))}))
     c.queue.ack(msg_id)
     return {**final, "rollback_pr": pr, "rollback_note": note}
 
