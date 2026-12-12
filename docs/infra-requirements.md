@@ -102,7 +102,7 @@ GitHub App 권한은 파일 단위로 좁힐 수 없습니다. Contents 쓰기�
 
 1. 조직 `saebyeok-baesong`에 GitHub App을 만듭니다. Webhook은 끕니다.
 2. Repository permissions는 Contents(Read-only), Metadata(Read-only)만 줍니다.
-3. 설치 범위는 "Only select repositories"로 SERVICE-watch-nyang 하나만 고릅니다. 설치 ID가 `CODE_APP_INSTALLATION_ID`입니다.
+3. 설치 범위는 "Only select repositories"로 SERVICE-maemusae 하나만 고릅니다. 설치 ID가 `CODE_APP_INSTALLATION_ID`입니다.
 4. private key는 Secrets Manager `maemusae/ops`의 `CODE_APP_PRIVATE_KEY`로 넣고, 그 Secret은 worker ServiceAccount만 읽게 합니다.
 
 worker는 커밋마다 SERVICE `backend/`의 `.py` 파일만 `/tmp/ops-source`(`SOURCE_CACHE_DIR`)에 풀어 둡니다. 루트 파일시스템을 읽기 전용으로 두면 이 경로에 `emptyDir`(`sizeLimit: 500Mi`)를 붙입니다. Pod가 다시 뜨면 다시 받습니다.
