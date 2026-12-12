@@ -8,12 +8,9 @@ import pytest
 from app.approvals import handle_click
 from app.events import EVENTS, Event, pseudonym_ref
 from app.worker import process
-from tests.conftest import INFRA_ROLE
+from tests.conftest import INFRA_ROLE, format_errors
 from tests.test_pipeline import drain, evidence, post  # noqa: F401 - evidence 는 fixture
 from tests.test_rollback import with_proposal
-
-REQUIRED = {"schema_version", "event_id", "timestamp", "tenant_id", "service", "environment", "source", "category",
-            "event_name", "level", "outcome", "actor", "privacy"}
 
 
 def history(c, incident_id: str) -> list[dict]:
@@ -40,18 +37,18 @@ def test_code_bug_incident_leaves_its_timeline(evidence, webhook, github, capsys
     by_name = {r["detail_body"]["event_name"]: r for r in rows}
     received = by_name["inf.alert.received"]["detail_body"]
     assert received["incident_id"].startswith("INF-") and received["level"] == "ERROR" and received["source"] == "collector"
-    assert received["alert"]["name"] == "MaemusaeUnhandledException" and received["target"]["app"] == "api"
-    assert received["deploy"]["previous"] and received["request_id"]
+    assert received["infra"]["alert"]["name"] == "MaemusaeUnhandledException" and received["infra"]["target"]["app"] == "api"
+    assert received["infra"]["deploy"]["previous"] and received["request_id"]
     rc = by_name["inf.ai.root_cause_analyzed"]
     assert (rc["entry_type"], rc["filter_group"], rc["actor_label"], rc["model"]) == ("ai_step", "ai", "AI 고성능 모델", "fake:heavy")
-    assert rc["llm_call_id"] == rc["detail_body"]["ai"]["llm_call_id"]
-    assert by_name["inf.rollback.proposed"]["detail_body"]["action"]["pr"] == github.pulls[0]["number"]
+    assert rc["llm_call_id"] == rc["detail_body"]["infra"]["ai"]["llm_call_id"]
+    assert by_name["inf.rollback.proposed"]["detail_body"]["infra"]["action"]["pr"] == github.pulls[0]["number"]
     closed = by_name["inf.incident.closed"]["detail_body"]
     started = datetime.fromisoformat(webhook["alerts"][0]["startsAt"])
-    assert closed["meta"]["elapsed_sec"] == pytest.approx((datetime.now(timezone.utc) - started).total_seconds(), abs=60)
+    assert closed["infra"]["elapsed_sec"] == pytest.approx((datetime.now(timezone.utc) - started).total_seconds(), abs=60)
     logged = lines(capsys)
     assert [line["event_id"] for line in logged] == [r["detail_body"]["event_id"] for r in rows], "로그와 히스토리가 같은 이벤트다"
-    assert all(REQUIRED <= line.keys() for line in logged)
+    assert [e for line in logged for e in format_errors(line)] == []
 
 
 def test_redelivered_message_does_not_repeat_the_timeline(evidence, webhook, github):  # noqa: F811
@@ -94,8 +91,8 @@ def test_clicks_are_recorded_with_a_pseudonym(container, github):
     rows = history(container, "inc1")
     assert [r["detail_body"]["event_name"] for r in rows] == ["inf.rollback.clicked", "inf.rollback.clicked", "inf.rollback.merged"]
     denied, approved, merged = (r["detail_body"] for r in rows)
-    assert denied["reason_code"] == "not_allowed" and denied["outcome"] == "failure"
-    assert approved["action"]["result"] == "merged" and merged["action"]["pr"] == approved["action"]["pr"]
+    assert denied["infra"]["reason_code"] == "not_allowed" and denied["outcome"] == "failure"
+    assert approved["infra"]["action"]["result"] == "merged" and merged["infra"]["action"]["pr"] == approved["infra"]["action"]["pr"]
     assert re.fullmatch(r"op_v1_[0-9a-f]{64}", denied["actor"]["ref"]) and denied["actor"] != approved["actor"]
     assert "U-DEV" not in json.dumps(denied) and "U-ALICE" not in json.dumps(approved)
 
@@ -103,8 +100,8 @@ def test_clicks_are_recorded_with_a_pseudonym(container, github):
 def test_click_on_unknown_incident_is_only_logged(container, capsys):
     handle_click(container, "nope", "U-ALICE", [INFRA_ROLE], "C", "M")
     [line] = lines(capsys)
-    assert line["event_name"] == "inf.rollback.clicked" and line["reason_code"] == "unknown_incident"
-    assert "incident_id" not in line
+    assert line["event_name"] == "inf.rollback.clicked" and line["infra"]["reason_code"] == "unknown_incident"
+    assert line["incident_id"] is None
 
 
 def test_registry_matches_the_design():

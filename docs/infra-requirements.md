@@ -67,7 +67,7 @@ Secrets Manager `maemusae/ops`에 넣고 External Secrets로 옮깁니다.
 | `CODE_APP_ID`, `CODE_APP_INSTALLATION_ID`, `CODE_APP_PRIVATE_KEY` | 코드 읽기 App. worker(SERVICE 소스 읽기) |
 | `DATABASE_URL`, `SECURITY_DATABASE_URL`, `REDIS_URL` | 위 표대로 |
 
-비밀이 아닌 값(`SERVICE_NAME`(api `watchnyang-ops-api`, worker `watchnyang-ops-worker`, approvals `watchnyang-ops-approvals`), `ENVIRONMENT`, `OPENAI_BASE_URL`, `LOKI_URL`, `DISCORD_*_CHANNEL_ID`, `DISCORD_APPROVER_ROLE_IDS`, `LIGHT_MODEL`, `HEAVY_MODEL`, `MODEL_PRICES`, `ROLLBACK_APPS`, `SECURITY_SCAN_BUCKET`)은 ConfigMap에 둡니다.
+비밀이 아닌 값(`SERVICE_NAME`(api `watchnyang-ops-api`, worker `watchnyang-ops-worker`, approvals `watchnyang-ops-approvals`), `ENVIRONMENT`(`production`, `development`, `local`, `test` 중 하나. 다른 값이면 시작하지 않는다), `OPENAI_BASE_URL`, `LOKI_URL`, `DISCORD_*_CHANNEL_ID`, `DISCORD_APPROVER_ROLE_IDS`, `LIGHT_MODEL`, `HEAVY_MODEL`, `MODEL_PRICES`, `ROLLBACK_APPS`, `SECURITY_SCAN_BUCKET`)은 ConfigMap에 둡니다.
 
 ## GitHub App 세 개
 
@@ -103,7 +103,7 @@ GitHub App 권한은 파일 단위로 좁힐 수 없습니다. Contents 쓰기�
 
 1. 조직 `saebyeok-baesong`에 GitHub App을 만듭니다. Webhook은 끕니다.
 2. Repository permissions는 Contents(Read-only), Metadata(Read-only)만 줍니다.
-3. 설치 범위는 "Only select repositories"로 SERVICE-watch-nyang 하나만 고릅니다. 설치 ID가 `CODE_APP_INSTALLATION_ID`입니다.
+3. 설치 범위는 "Only select repositories"로 SERVICE-maemusae 하나만 고릅니다. 설치 ID가 `CODE_APP_INSTALLATION_ID`입니다.
 4. private key는 Secrets Manager `maemusae/ops`의 `CODE_APP_PRIVATE_KEY`로 넣고, 그 Secret은 worker ServiceAccount만 읽게 합니다.
 
 worker는 커밋마다 SERVICE `backend/`의 `.py` 파일만 `/tmp/ops-source`(`SOURCE_CACHE_DIR`)에 풀어 둡니다. 루트 파일시스템을 읽기 전용으로 두면 이 경로에 `emptyDir`(`sizeLimit: 500Mi`)를 붙입니다. Pod가 다시 뜨면 다시 받습니다.

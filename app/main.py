@@ -54,13 +54,17 @@ def last_deploy(c: Container, app: str) -> tuple[Deploy | None, str | None]:
         return None, "INFRA_HISTORY_" + ("HTTP" if isinstance(e, httpx.HTTPError) else "INVALID")
 
 
+SEVERITIES = {"critical", "warning", "info"}
+
+
 def alert_fields(alert: Alert) -> dict:
-    """이벤트의 alert, target 값. target 은 Loki 라벨과 같은 이름이다."""
+    """이벤트의 alert, target 값. target 은 Loki 라벨과 같은 이름이다. 빈 라벨은 null, 모르는 심각도는 unknown 으로 남긴다."""
+    severity = alert.labels.get("severity")
     target = {"cluster": alert.labels.get("cluster"), "namespace": alert.namespace, "app": alert.app,
               "container": alert.labels.get("container"), "pod": alert.labels.get("pod")}
-    return {"alert": {"name": alert.name, "fingerprint": alert.fingerprint, "severity": alert.labels.get("severity", "unknown"),
+    return {"alert": {"name": alert.name, "fingerprint": alert.fingerprint, "severity": severity if severity in SEVERITIES else "unknown",
                       "status": alert.status},
-            "target": {k: v for k, v in target.items() if v}}
+            "target": {k: v or None for k, v in target.items()}}
 
 
 def severity_level(alert: Alert) -> str:
@@ -117,6 +121,7 @@ def create_app(container: Container | None = None) -> FastAPI:
         now = datetime.now(timezone.utc)
         for alert in payload.alerts:
             fields = alert_fields(alert)
+            repeated = {**fields, "alert": {**fields["alert"], "deduplicated": True}}
             # Alertmanager 는 해소 전까지 같은 알림을 다시 보낸다. 같은 알림(지문, 시작 시각)은 한 행만 남긴다
             same_alert = f"{alert.fingerprint}:{alert.starts_at.isoformat()}"
             if alert.status == "resolved":
@@ -128,7 +133,7 @@ def create_app(container: Container | None = None) -> FastAPI:
                 continue
             if open_id := c.store.open_alert_incident(alert.fingerprint):
                 c.events.emit(Event("inf.alert.deduplicated", "해소 전 같은 경보", open_id, key=same_alert,
-                                    meta={"deduplicated": True, "reason": "open"}, **fields))
+                                    reason_code="open", **repeated))
                 already_open.append(open_id)
                 continue
             deploy, deploy_error = last_deploy(c, alert.app)
@@ -139,20 +144,19 @@ def create_app(container: Container | None = None) -> FastAPI:
             incident_id, dup = accept(c, inc)
             if dup:
                 c.events.emit(Event("inf.alert.deduplicated", "같은 지문의 장애가 처리 중", incident_id, key=same_alert,
-                                    meta={"deduplicated": True, "reason": "fingerprint"}, **fields))
+                                    reason_code="fingerprint", **repeated))
                 deduplicated.append(incident_id)
                 continue
             level = severity_level(alert)
             ev = inc.evidence
             c.events.emit(Event("inf.alert.received", f"{alert.name} 경보", incident_id, key=same_alert, level=level,
                                 occurred_at=alert.starts_at, summary=alert.summary[:200], request_id=ev.request_id,
-                                deploy=deploy and deploy.event_fields(), meta={"alerts_in_group": len(payload.alerts), "deduplicated": False},
-                                **fields))
+                                deploy=deploy and deploy.event_fields(), target=fields["target"],
+                                alert={**fields["alert"], "group_size": len(payload.alerts), "deduplicated": False}))
             c.events.emit(Event("inf.incident.opened", "장애 접수", incident_id, key="opened", level=level, **fields))
             c.events.emit(Event("inf.evidence.collected", "근거 수집", incident_id, key="collected", request_id=ev.request_id,
                                 deploy=deploy and deploy.event_fields(), **fields,
-                                meta={"stacktrace": ev.stacktrace is not None, "pod_logs": ev.pod_logs is not None,
-                                      "pod_events": len(ev.pod_events), "deploy": deploy is not None}))
+                                evidence={"has_stacktrace": ev.stacktrace is not None}))
             if deploy_error:
                 c.events.emit(Event("inf.evidence.lookup_failed", "직전 배포 조회 실패", incident_id, key="lookup:deploy",
                                     outcome="failure", error_code=deploy_error, **fields))

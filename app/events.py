@@ -2,16 +2,20 @@
 
 이벤트 하나는 두 곳에 남는다. stdout 에 logger=ops.event JSON 한 줄(Alloy 가 Loki 로 보낸다), 장애에 연결된 이벤트면
 inf_incident_history 한 행(detail_body 에 같은 JSON). 같은 key 로 다시 내면 같은 event_id 라 행이 더 생기지 않는다.
+
+JSON 은 SPEC 공통 이벤트 형식 1.0 이다. 키를 빼지 않고 값이 없으면 null 을 넣는다. 스키마 사본은 common-event-1.0.schema.json.
 """
 import hashlib
 import hmac
 import json
 import logging
+import re
 import sys
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Literal, NamedTuple
+from decimal import Decimal
+from typing import Literal, NamedTuple
 
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
@@ -26,6 +30,19 @@ Level = Literal["DEBUG", "INFO", "WARN", "ERROR", "FATAL"]
 EntryType = Literal["cluster", "deploy", "alert", "receive", "ai_step", "card", "action", "resolved", "note"]
 Outcome = Literal["success", "failure", "unknown"]
 Source = Literal["application", "container", "cloud", "collector"]
+Environment = Literal["production", "development", "local", "test"]
+
+SECURITY_KEYS = ("rule_id", "subject_ref", "ip_ref", "session_ref", "resource_type", "resource_ref", "failed_count",
+                 "lock_threshold", "revoked_count")
+# infra 안의 묶음과 그 키. Event 의 같은 이름 필드가 값을 준다
+INFRA_KEYS: dict[str, tuple[str, ...]] = {
+    "alert": ("name", "fingerprint", "severity", "status", "group_size", "deduplicated"),
+    "target": ("cluster", "namespace", "app", "container", "pod"),
+    "deploy": ("image", "previous", "commit", "deployed_at", "by_rollback"),
+    "ai": ("node", "model", "tokens_in", "tokens_out", "usd_micros", "cache_hit", "llm_call_id", "doc_count", "spent_usd_micros"),
+    "evidence": ("has_stacktrace",),
+    "action": ("type", "result", "pr"),
+}
 
 
 class Spec(NamedTuple):
@@ -110,15 +127,36 @@ class Event:
     target: dict | None = None
     deploy: dict | None = None
     ai: dict | None = None
+    evidence: dict | None = None
     action: dict | None = None
+    elapsed_sec: int | None = None
     error_code: str | None = None
     reason_code: str | None = None
     report_hash: str | None = None
-    meta: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.name not in EVENTS:
             raise ValueError(f"unknown event: {self.name}")
+        for group, keys in INFRA_KEYS.items():
+            if extra := set(getattr(self, group) or {}) - set(keys):
+                raise ValueError(f"{self.name}: {group} 에 공통 형식에 없는 키 {sorted(extra)}")
+
+    def infra(self) -> dict:
+        groups = {group: {k: (getattr(self, group) or {}).get(k) for k in keys} for group, keys in INFRA_KEYS.items()}
+        return {**groups, "elapsed_sec": self.elapsed_sec, "reason_code": self.reason_code, "report_hash": self.report_hash}
+
+
+def utc_ms(at: datetime) -> str:
+    return at.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def usd_micros(usd: Decimal | float | None) -> int | None:
+    return None if usd is None else round(usd * 1_000_000)
+
+
+def error_code(e: Exception) -> str:
+    """예외 이름을 대문자_밑줄로. RuntimeError -> RUNTIME_ERROR"""
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", "_", type(e).__name__.strip("_")).upper()
 
 
 def pseudonym_ref(key: bytes, tenant_id: str, kind: str, raw: str, key_version: str = "v1") -> str:
@@ -150,22 +188,18 @@ class EventLog:
         event_id = str(uuid.uuid5(EVENT_NS, f"{ev.incident_id}:{ev.name}:{ev.key}") if ev.key else uuid.uuid4())
         payload = {
             "schema_version": SCHEMA_VERSION, "event_id": event_id,
-            "timestamp": occurred_at.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+            "timestamp": utc_ms(occurred_at),
             "tenant_id": TENANT_ID, "service": self.service, "environment": self.environment, "source": spec.source,
             "category": spec.category, "event_name": ev.name, "level": ev.level or spec.level, "outcome": ev.outcome,
-            "actor": ev.actor,
+            "request_id": ev.request_id, "incident_id": None, "actor": ev.actor or {"ref": None}, "error": {"code": ev.error_code},
+            "security": dict.fromkeys(SECURITY_KEYS), "infra": ev.infra(), "privacy": PRIVACY,
         }
-        optional = {"request_id": ev.request_id, "alert": ev.alert, "target": ev.target, "deploy": ev.deploy, "ai": ev.ai,
-                    "action": ev.action, "error": {"code": ev.error_code} if ev.error_code else None,
-                    "reason_code": ev.reason_code, "report_hash": ev.report_hash, "meta": ev.meta or None}
-        payload.update({k: v for k, v in optional.items() if v is not None})
-        payload["privacy"] = PRIVACY
         if ev.incident_id:
             display_id = self._record(ev, spec, occurred_at, payload)
             if display_id is None:
                 return None
             payload = {**payload, "incident_id": display_id}
-        log.log(LOG_LEVEL[payload["level"]], json.dumps(payload, ensure_ascii=False, default=str))
+        log.log(LOG_LEVEL[payload["level"]], json.dumps(payload, ensure_ascii=False))
         return payload
 
     def _record(self, ev: Event, spec: Spec, occurred_at: datetime, payload: dict) -> str | None:
