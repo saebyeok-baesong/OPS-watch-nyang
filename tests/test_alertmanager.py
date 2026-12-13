@@ -79,6 +79,11 @@ def test_lookup_failures_still_accept(system, webhook):
     body = TestClient(create_app(system.api), headers=TOKEN).post("/api/v1/alerts/alertmanager", json=webhook).json()
     exc = jobs(system)["MaemusaeUnhandledException"].incident
     assert len(body["accepted"]) == 2 and exc.evidence.stacktrace is None and exc.deploy is None
+    assert exc.evidence.exception_lines is None, "0건이 아니라 세지 못한 것이다"
+    with system.db.connection() as conn:
+        codes = conn.execute("""SELECT detail_body #>> '{error,code}' AS code FROM inf_incident_history
+                                WHERE title = '근거 조회 실패'""").fetchall()
+    assert [r["code"] for r in codes] == ["LOKI_QUERY_FAILED"] * 2
 
 
 def test_tokens_are_separate(system, webhook):

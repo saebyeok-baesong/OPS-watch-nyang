@@ -266,3 +266,29 @@ class FakeServiceGitHub:
 
         http = httpx.Client(base_url="https://api.github.com", transport=httpx.MockTransport(self.handle))
         return ServiceSource(f"{OWNER}/SERVICE-maemusae", "main", GitHubAppAuth("999", "111", private_key, http), http, cache_dir)
+
+
+class LokiLog:
+    """줄을 쌓아 두는 Loki. query_range 의 범위 [start, end), 방향, 줄 수 한도를 지킨다."""
+
+    def __init__(self):
+        self.lines: list[tuple[int, dict, str]] = []
+        self.ranges: list[tuple[int, int]] = []
+        self.fail = False
+        self.client = LokiClient("http://loki", transport=httpx.MockTransport(self._handle))
+
+    def add(self, at_ns: int, container: str, text: str) -> None:
+        self.lines.append((at_ns, {"namespace": "watchnyang", "container": container, "pod": f"{container}-1"}, text))
+
+    def _handle(self, request: httpx.Request) -> httpx.Response:
+        q = request.url.params
+        start, end, limit = int(q["start"]), int(q["end"]), int(q["limit"])
+        self.ranges.append((start, end))
+        if self.fail:
+            return httpx.Response(500, text="storage")
+        found = sorted((line for line in self.lines if start <= line[0] < end), key=lambda line: line[0],
+                       reverse=q["direction"] == "backward")[:limit]
+        streams: dict[str, dict] = {}
+        for at, labels, text in found:
+            streams.setdefault(labels["container"], {"stream": labels, "values": []})["values"].append([str(at), text])
+        return httpx.Response(200, json={"data": {"result": list(streams.values())}})

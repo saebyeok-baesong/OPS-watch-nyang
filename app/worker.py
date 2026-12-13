@@ -218,6 +218,9 @@ def run_forever() -> None:
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
+    stop_sweep = threading.Event()
+    if c.sweep:
+        threading.Thread(target=c.sweep.run, args=(stop_sweep,), name="loki-sweep", daemon=True).start()
     # 이미지에 든 런북을 증분 수집한다. 바뀐 청크만 임베딩하므로 재시작마다 돌아도 비용이 거의 없다
     report = c.ingestor.ingest(load_markdown_dir(KNOWLEDGE_DIR))
     log.info("worker %s started, knowledge %s", consumer, {k: v for k, v in report.to_dict().items() if k != "details"})
@@ -240,6 +243,7 @@ def run_forever() -> None:
             # 처리 중이던 메시지는 pending으로 남아 다시 처리된다
             log.warning("redis(%s) 연결 실패, 3초 후 재시도", c.settings.redis_url)
             time.sleep(3)
+    stop_sweep.set()
 
 
 if __name__ == "__main__":
