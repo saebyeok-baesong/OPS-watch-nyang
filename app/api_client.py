@@ -72,6 +72,10 @@ class OpsApi:
     def save_call(self, call: LlmCall) -> None:
         self.save("POST", "/llm-calls", json=call.model_dump(mode="json"))
 
+    def save_scan(self, key: str, body: bytes) -> dict:
+        return self.save("PUT", "/security/scans", params={"key": key}, content=body, timeout=60,
+                         headers={"Content-Type": "application/octet-stream"})
+
     def save_document(self, change: DocumentChange) -> None:
         self.save("POST", "/documents", json=change.model_dump(mode="json"))
 

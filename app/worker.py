@@ -231,7 +231,11 @@ def run_forever() -> None:
             for msg_id, job in c.queue.consume(consumer, count=1, block_ms=5000):
                 with holding(c.queue, consumer, msg_id, idle_ms):
                     process(c, msg_id, job)
-            c.digest.tick(datetime.now(timezone.utc))
+            now = datetime.now(timezone.utc)
+            # 보고보다 먼저 가져와 아침 보고에 밤사이 결과가 들어가게 한다
+            if c.scans:
+                c.scans.tick(now)
+            c.digest.tick(now)
         except RedisConnectionError:
             # 처리 중이던 메시지는 pending으로 남아 다시 처리된다
             log.warning("redis(%s) 연결 실패, 3초 후 재시도", c.settings.redis_url)
