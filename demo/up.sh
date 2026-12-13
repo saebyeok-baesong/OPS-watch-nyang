@@ -26,7 +26,7 @@ cat <<INFO
   Grafana               http://localhost:13000
   Prometheus            http://localhost:19090/alerts
   Alertmanager          http://localhost:19093
-  OPS api               http://localhost:18000/healthz
+  OPS api               http://localhost:18000/readyz
   LLM                   ${LIGHT_MODEL:-fake:light} / ${HEAVY_MODEL:-fake:heavy}
   Discord               $([ -n "${DISCORD_BOT_TOKEN:-}" ] && echo "켜짐" || echo "꺼짐 (메시지는 docker compose logs ops-worker 에 찍힙니다)")
 시나리오: demo/scenarios/bad-deploy.sh, demo/scenarios/db-down.sh

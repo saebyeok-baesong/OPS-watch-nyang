@@ -10,8 +10,11 @@ import uuid
 from datetime import datetime, timezone
 
 import httpx
+import psycopg
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
+from fastapi.responses import JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST
+from redis.exceptions import RedisError
 
 from app.alerts import Alert, AlertmanagerPayload, Need
 from app.container import Container
@@ -73,16 +76,24 @@ def severity_level(alert: Alert) -> str:
 
 
 def accept(c: Container, inc: Incident) -> tuple[str, bool]:
-    """(장애 ID, 중복 여부). 같은 에러가 알림 폭주로 여러 번 와도 분석은 한 번만 돈다."""
+    """(장애 ID, 중복 여부). 같은 에러가 알림 폭주로 여러 번 와도 분석은 한 번만 돈다.
+    큐에 넣지 못하면 장애를 남기지 않는다. 남기면 다시 온 알림이 분석되지 않을 장애에 묶인다."""
     fp = fingerprint(inc)
-    incident_id = uuid.uuid4().hex[:12]
-    if existing := c.store.claim_fingerprint(fp, incident_id, c.settings.dedupe_ttl_sec):
-        c.metrics.received.labels(deduplicated="true").inc()
-        return existing, True
-    c.store.create(incident_id, fp, inc)
-    c.queue.enqueue(AnalyzeJob(incident_id=incident_id, fingerprint=fp, incident=inc))
-    c.metrics.received.labels(deduplicated="false").inc()
-    return incident_id, False
+    existing = c.queue.recent(fp)
+    if existing is None:
+        incident_id = uuid.uuid4().hex[:12]
+        c.store.create(incident_id, fp, inc)
+        try:
+            existing = c.queue.enqueue_new(AnalyzeJob(incident_id=incident_id, fingerprint=fp, incident=inc), c.settings.dedupe_ttl_sec)
+        except RedisError:
+            c.store.discard(incident_id)
+            raise
+        if existing is None:
+            c.metrics.received.labels(deduplicated="false").inc()
+            return incident_id, False
+        c.store.discard(incident_id)
+    c.metrics.received.labels(deduplicated="true").inc()
+    return existing, True
 
 
 def create_app(container: Container | None = None) -> FastAPI:
@@ -103,11 +114,24 @@ def create_app(container: Container | None = None) -> FastAPI:
     def security_auth(authorization: str = Header(default=""), c: Container = Depends(get_container)) -> None:
         bearer(c.settings.security_report_token, authorization)
 
-    @app.get("/healthz")
-    def healthz(c: Container = Depends(get_container)) -> dict:
-        c.redis.ping()
-        with c.db.connection() as conn:
-            conn.execute("SELECT 1")
+    @app.exception_handler(RedisError)
+    def queue_unavailable(_request: Request, e: RedisError) -> JSONResponse:
+        """보낸 쪽(Alertmanager)이 다시 보내게 한다."""
+        log.error("redis: %s", e)
+        return JSONResponse({"detail": "queue unavailable"}, status.HTTP_503_SERVICE_UNAVAILABLE)
+
+    @app.get("/livez")
+    def livez() -> dict:
+        return {"status": "ok"}
+
+    @app.get("/readyz")
+    def readyz(c: Container = Depends(get_container)) -> dict:
+        """DB 만 본다. Redis 가 멈춰도 저장은 받아야 해서 Pod 를 빼지 않는다. Redis 는 지표 dependency_up 으로 알린다."""
+        try:
+            with c.db.connection(timeout=2) as conn:
+                conn.execute("SELECT 1")
+        except psycopg.Error as e:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "database unavailable") from e
         return {"status": "ok"}
 
     @app.get("/metrics", include_in_schema=False)
@@ -125,7 +149,11 @@ def create_app(container: Container | None = None) -> FastAPI:
             same_alert = f"{alert.fingerprint}:{alert.starts_at.isoformat()}"
             if alert.status == "resolved":
                 for incident_id in c.store.resolve_alert(alert.fingerprint, alert.ends_at or now):
-                    c.queue.enqueue(ResolvedJob(incident_id=incident_id, resolved_at=alert.ends_at or now))
+                    try:
+                        c.queue.enqueue(ResolvedJob(incident_id=incident_id, resolved_at=alert.ends_at or now))
+                    except RedisError:
+                        c.store.reopen_alert(incident_id)
+                        raise
                     c.events.emit(Event("inf.alert.resolved", "경보 해소", incident_id, key="resolved",
                                         occurred_at=alert.ends_at or now, **fields))
                     resolved.append(incident_id)

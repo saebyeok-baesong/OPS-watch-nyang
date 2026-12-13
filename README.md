@@ -53,7 +53,7 @@ flowchart LR
 | `app/alerts.py` | Alertmanager payload 파싱과 알림 종류 표 `ALERT_KINDS`. 표 하나가 대상 라벨, 수집할 근거, 롤백 여부를 정한다 |
 | `app/deploys.py` | INFRA `images.yaml` 계약(파싱, 한 줄 바꾸기)과 git 이력에서 직전 배포 찾기 |
 | `app/rollback.py` | 롤백 제안 조건, PR 내용, 승인 처리(권한, 중복, 제안 뒤 변경 확인, PR diff 확인, merge) |
-| `app/main.py` | api 진입점. 알림 webhook, kube-bench 결과 webhook, 장애 조회, `/healthz`, `/metrics` |
+| `app/main.py` | api 진입점. 알림 webhook, kube-bench 결과 webhook, 장애 조회, `/livez`, `/readyz`, `/metrics` |
 | `app/worker.py` | worker 진입점. 큐 소비, 그래프 실행, 롤백 PR 열기, 메시지 게시, 해소 확인, 보안 보고 시각 확인 |
 | `app/approvals.py` | approvals 진입점. Discord Gateway 봇. 버튼 클릭을 받아 `rollback.approve`를 부른다. `approve <장애 ID> --by <이름>`은 Discord 없이 승인한다(`CLI_APPROVAL_ENABLED`) |
 | `app/graph/` | LangGraph 노드와 흐름. 체크포인터는 langgraph 스키마 |

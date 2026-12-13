@@ -48,7 +48,7 @@ class Container:
 
     @cached_property
     def store(self) -> IncidentStore:
-        return IncidentStore(self.db, self.redis)
+        return IncidentStore(self.db)
 
     @cached_property
     def security(self) -> SecurityStore:

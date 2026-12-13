@@ -14,7 +14,8 @@ OPS 이미지 하나를 INFRA `gitops/`에서 세 Deployment, 마이그레이션
 | migrate | `python -m app.db` | Argo CD PreSync Job | 없음 | RDS ops |
 | ops-security-ingest | `python -m app.security.ingest_s3` | CronJob, `concurrencyPolicy: Forbid` | 없음 | S3, RDS ops |
 
-- 세 Deployment에 init container `python -m app.wait --schema`를 붙이면 마이그레이션이 끝난 뒤에 뜹니다.
+- 세 Deployment에 init container `python -m app.wait --schema`(worker는 `--schema --redis`)를 붙이면 마이그레이션이 끝난 뒤에 뜹니다.
+- api의 liveness probe는 `/livez`, readiness probe는 `/readyz`입니다. `/readyz`는 DB만 봅니다. Redis가 멈추면 지표 `dependency_up{name="redis"}`가 0이 되고 새 경보 접수는 503을 돌려줍니다. Alertmanager가 다시 보냅니다. 이 지표가 0이면 Discord로 알리는 규칙이 필요합니다.
 - api의 Service는 ClusterIP입니다. Alertmanager가 있는 monitoring namespace와 kube-bench Job에서만 들어오게 NetworkPolicy로 막습니다.
 - approvals를 두 개 띄우면 두 봇 세션이 같은 클릭을 받을 수 있습니다. merge는 DB 제약 때문에 한 번이지만 답이 두 번 달립니다. 그래서 한 개입니다.
 - 런북은 이미지 안 `knowledge/`에 있고 worker가 시작할 때 바뀐 청크만 임베딩합니다. 따로 Job이 필요 없습니다.

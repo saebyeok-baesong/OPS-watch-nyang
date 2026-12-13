@@ -7,15 +7,19 @@ from collections.abc import Iterator
 
 from pydantic import TypeAdapter
 from redis import Redis
-from redis.exceptions import ResponseError
+from redis.exceptions import ResponseError, WatchError
 
-from app.incident import QueueJob
+from app.incident import AnalyzeJob, QueueJob
 
 _JOB = TypeAdapter(QueueJob)
 
 
 def _str(value: bytes | str) -> str:
     return value.decode() if isinstance(value, bytes) else value
+
+
+def _dedupe_key(fingerprint: str) -> str:
+    return f"dedupe:{fingerprint}"
 
 
 class IncidentQueue:
@@ -34,6 +38,28 @@ class IncidentQueue:
 
     def enqueue(self, job: QueueJob) -> str:
         return _str(self.redis.xadd(self.stream, {"data": _JOB.dump_json(job)}))
+
+    def recent(self, fingerprint: str) -> str | None:
+        """같은 지문으로 방금 접수한 장애 ID."""
+        return _str(v) if (v := self.redis.get(_dedupe_key(fingerprint))) else None
+
+    def enqueue_new(self, job: AnalyzeJob, ttl_sec: int) -> str | None:
+        """처음 보는 지문이면 작업을 넣고 None, 아니면 먼저 접수한 장애 ID.
+        지문과 작업을 한 번에 쓴다. 지문만 남으면 다시 온 알림이 없는 작업에 묶여 사라진다."""
+        key = _dedupe_key(job.fingerprint)
+        with self.redis.pipeline() as pipe:
+            while True:
+                try:
+                    pipe.watch(key)
+                    if existing := pipe.get(key):
+                        return _str(existing)
+                    pipe.multi()
+                    pipe.set(key, job.incident_id, ex=ttl_sec)
+                    pipe.xadd(self.stream, {"data": _JOB.dump_json(job)})
+                    pipe.execute()
+                    return None
+                except WatchError:
+                    continue
 
     @staticmethod
     def _decode(messages) -> list[tuple[str, QueueJob]]:
