@@ -107,7 +107,7 @@ def test_click_on_unknown_incident_is_only_logged(container, capsys):
 def test_registry_matches_the_design():
     assert len(EVENTS) == 24 and all(name.startswith("inf.") for name in EVENTS)
     with pytest.raises(ValueError):
-        Event("inf.not.a.thing", "x")
+        Event("inf.not.a.thing")
 
 
 # SPEC fixtures/events/pseudonym-vectors.json 의 운영자 항목. SPEC 이 바뀌면 같이 바꾼다

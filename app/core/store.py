@@ -111,6 +111,12 @@ class IncidentStore:
         return IncidentRecord(row["incident_id"], row["status"], row["fingerprint"], Incident.model_validate(row["incident"]),
                               row["result"], row["card_channel_id"], row["card_message_id"], row["alert_resolved_at"])
 
+    def display_id(self, incident_id: str) -> str | None:
+        """화면과 이벤트에 쓰는 번호(INF-YYYYMMDD-NN)."""
+        with self.pool.connection() as conn:
+            row = conn.execute("SELECT display_id FROM inf_incident_info WHERE incident_id = %s", (incident_id,)).fetchone()
+        return row["display_id"] if row else None
+
     def set_card(self, incident_id: str, channel_id: str, message_id: str) -> None:
         with self.pool.connection() as conn:
             conn.execute("UPDATE inf_incident_info SET card_channel_id = %s, card_message_id = %s WHERE incident_id = %s",

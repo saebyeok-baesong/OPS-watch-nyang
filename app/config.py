@@ -14,6 +14,9 @@ class Settings(BaseSettings):
     # 접수. 토큰을 둘로 나눈 이유: kube-bench Job에 있는 보안 보고 토큰이 새도 장애를 위조할 수 없게 한다
     alertmanager_token: str = "change-me"
     security_report_token: str = "change-me-too"
+    # 이벤트와 기록을 보내는 프로그램마다 다르다
+    worker_token: str = "change-me-worker"
+    approvals_token: str = "change-me-approvals"
     dedupe_ttl_sec: int = 600
 
     # 이벤트 로그(app/events.py). 프로세스마다 SERVICE_NAME 을 다르게 준다(watchnyang-ops-api, -worker, -approvals)

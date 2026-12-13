@@ -37,6 +37,7 @@ class Metrics:
         self.registry = CollectorRegistry()
         self.received = Counter("ops_incidents_received", "장애 접수 수", ["deduplicated"],
                                 registry=self.registry)
+        self.rejected = Counter("ingest_rejected", "형식이 틀려 저장하지 않은 이벤트 수", ["service", "reason"], registry=self.registry)
         self.registry.register(QueueCollector(queue))
 
     def render(self) -> bytes:
