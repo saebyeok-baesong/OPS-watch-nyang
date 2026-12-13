@@ -9,14 +9,14 @@ OPS 이미지 하나를 INFRA `gitops/`에서 세 Deployment, 마이그레이션
 | 이름 | 명령 | 개수 | 쿠버네티스 권한 | 바깥으로 나가는 연결 |
 | --- | --- | --- | --- | --- |
 | api | 이미지 기본 명령(`uvicorn app.main:app --host 0.0.0.0 --port 8000`) | 1개 이상 | `maemusae` namespace의 `events` get, list | Loki, Kubernetes API, `api.github.com`, Redis, RDS ops |
-| worker | `python -m app.worker` | 2개 권장 | 없음(`automountServiceAccountToken: false`) | `api.openai.com`, `discord.com`, `api.github.com`, Redis, RDS ops |
-| approvals | `python -m app.approvals` | 1개, `strategy: Recreate` | 없음 | `gateway.discord.gg`(wss), `discord.com`, `api.github.com`, RDS ops |
+| worker | `python -m app.worker` | 2개 권장 | 없음(`automountServiceAccountToken: false`) | api, `api.openai.com`, `discord.com`, `api.github.com`, Redis, RDS ops(읽기, 체크포인트) |
+| approvals | `python -m app.approvals` | 1개, `strategy: Recreate` | 없음 | api, `gateway.discord.gg`(wss), `discord.com`, `api.github.com` |
 | migrate | `python -m app.db` | Argo CD PreSync Job | 없음 | RDS ops |
 | ops-security-ingest | `python -m app.security.ingest_s3` | CronJob, `concurrencyPolicy: Forbid` | 없음 | S3, RDS ops |
 
-- 세 Deployment에 init container `python -m app.wait --schema`(worker는 `--schema --redis`)를 붙이면 마이그레이션이 끝난 뒤에 뜹니다.
+- api와 worker에 init container `python -m app.wait --schema`(worker는 `--schema --redis`)를 붙이면 마이그레이션이 끝난 뒤에 뜹니다.
 - api의 liveness probe는 `/livez`, readiness probe는 `/readyz`입니다. `/readyz`는 DB만 봅니다. Redis가 멈추면 지표 `dependency_up{name="redis"}`가 0이 되고 새 경보 접수는 503을 돌려줍니다. Alertmanager가 다시 보냅니다. 이 지표가 0이면 Discord로 알리는 규칙이 필요합니다.
-- api의 Service는 ClusterIP입니다. Alertmanager가 있는 monitoring namespace와 kube-bench Job에서만 들어오게 NetworkPolicy로 막습니다.
+- api의 Service는 ClusterIP입니다. Alertmanager가 있는 monitoring namespace, kube-bench Job, worker, approvals에서만 들어오게 NetworkPolicy로 막습니다.
 - approvals를 두 개 띄우면 두 봇 세션이 같은 클릭을 받을 수 있습니다. merge는 DB 제약 때문에 한 번이지만 답이 두 번 달립니다. 그래서 한 개입니다.
 - 런북은 이미지 안 `knowledge/`에 있고 worker가 시작할 때 바뀐 청크만 임베딩합니다. 따로 Job이 필요 없습니다.
 - ECR 저장소는 `ops` 하나입니다. 위 다섯 워크로드가 모두 같은 이미지를 명령만 바꿔 씁니다.
@@ -53,7 +53,8 @@ RDS ops 의 DB `watchnyang` 하나에 스키마 셋을 둡니다. DB, 스키마,
 | migrate | `watchnyang_owner` | 소유자 | 소유자 | 쓰지 않는다(연결 하나) |
 
 - `DATABASE_URL=postgresql://<계정>@<RDS ops 주소>:5432/watchnyang`과 `DB_IAM_AUTH=true`를 줍니다. 비밀번호가 없어 비밀이 아닙니다. 토큰은 연결할 때마다 Pod Identity 자격으로 만듭니다.
-- worker와 approvals가 아직 테이블에 직접 쓰는 곳이 있습니다. 이 저장을 api로 옮긴 다음에야 위 표대로 배포할 수 있습니다.
+- approvals는 DB 계정이 없습니다. 장애를 읽는 것도 api에 묻습니다.
+- worker와 approvals에는 `OPS_API_URL`(api의 Service 주소)과 각자의 토큰을 줍니다.
 
 ### Redis
 
@@ -82,7 +83,7 @@ Secrets Manager `maemusae/ops`에 넣고 External Secrets로 옮깁니다.
 | `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY` | 롤백 App. api(배포 이력 읽기), worker(롤백 PR 열기), approvals(merge) |
 | `CODE_APP_ID`, `CODE_APP_INSTALLATION_ID`, `CODE_APP_PRIVATE_KEY` | 코드 읽기 App. worker(SERVICE 소스 읽기) |
 
-비밀이 아닌 값(`DATABASE_URL`, `DB_IAM_AUTH`, `DB_POOL_MAX`, `REDIS_URL`, `SERVICE_NAME`(api `watchnyang-ops-api`, worker `watchnyang-ops-worker`, approvals `watchnyang-ops-approvals`), `ENVIRONMENT`(`production`, `development`, `local`, `test` 중 하나. 다른 값이면 시작하지 않는다), `OPENAI_BASE_URL`, `LOKI_URL`, `DISCORD_*_CHANNEL_ID`, `DISCORD_APPROVER_ROLE_IDS`, `LIGHT_MODEL`, `HEAVY_MODEL`, `MODEL_PRICES`, `ROLLBACK_APPS`, `SECURITY_SCAN_BUCKET`)은 ConfigMap에 둡니다.
+비밀이 아닌 값(`DATABASE_URL`, `DB_IAM_AUTH`, `DB_POOL_MAX`, `REDIS_URL`, `OPS_API_URL`, `ENVIRONMENT`(`production`, `development`, `local`, `test` 중 하나. 다른 값이면 시작하지 않는다), `OPENAI_BASE_URL`, `LOKI_URL`, `DISCORD_*_CHANNEL_ID`, `DISCORD_APPROVER_ROLE_IDS`, `LIGHT_MODEL`, `HEAVY_MODEL`, `MODEL_PRICES`, `ROLLBACK_APPS`, `SECURITY_SCAN_BUCKET`)은 ConfigMap에 둡니다.
 
 ## GitHub App 세 개
 

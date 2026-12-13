@@ -14,20 +14,20 @@ EVENTS = [{"reason": "BackOff", "message": "Back-off restarting failed container
 
 
 def jobs(c) -> dict:
-    return {job.incident.alertname: job for _, job in c.queue.consume("t", count=10, block_ms=10)}
+    return {job.incident.alertname: job for _, job in c.api.queue.consume("t", count=10, block_ms=10)}
 
 
-def test_maemusae_webhook_becomes_incidents_with_evidence_and_last_deploy(container, webhook):
+def test_maemusae_webhook_becomes_incidents_with_evidence_and_last_deploy(system, webhook):
     loki, queries = fakes.loki(exc_lines=[EXC_LINE], pod_lines=WEB_TAIL)
-    container.__dict__.update(loki=loki, kube=fakes.kube(EVENTS))
-    client = TestClient(create_app(container), headers=TOKEN)
+    system.use(loki=loki, kube=fakes.kube(EVENTS))
+    client = TestClient(create_app(system.api), headers=TOKEN)
 
     res = client.post("/api/v1/alerts/alertmanager", json=webhook)
     assert res.status_code == 202
     body = res.json()
     assert len(body["accepted"]) == 2 and body["resolved"] == [], "해소 알림은 열린 장애가 없으면 아무것도 바꾸지 않는다"
 
-    by_name = jobs(container)
+    by_name = jobs(system)
     exc = by_name["MaemusaeUnhandledException"].incident
     assert (exc.app, exc.namespace, exc.severity) == ("api", "maemusae", "critical")
     assert exc.evidence.stacktrace == fakes.TRACE and exc.evidence.request_id == fakes.REQUEST_ID
@@ -47,11 +47,11 @@ def test_maemusae_webhook_becomes_incidents_with_evidence_and_last_deploy(contai
     assert (exc.evidence.exception_lines, exc.evidence.access_5xx) == (1, 0)
 
 
-def test_repeated_alert_and_resolution(container, webhook):
-    client = TestClient(create_app(container), headers=TOKEN)
+def test_repeated_alert_and_resolution(system, webhook):
+    client = TestClient(create_app(system.api), headers=TOKEN)
     first = client.post("/api/v1/alerts/alertmanager", json=webhook).json()
-    for key in container.redis.scan_iter("dedupe:*"):
-        container.redis.delete(key)
+    for key in system.redis.scan_iter("dedupe:*"):
+        system.redis.delete(key)
     again = client.post("/api/v1/alerts/alertmanager", json=webhook).json()
     assert again["accepted"] == [] and sorted(again["already_open"]) == sorted(first["accepted"]), \
         "Alertmanager가 repeat_interval 뒤 다시 보내도 열린 장애에 붙는다"
@@ -61,28 +61,28 @@ def test_repeated_alert_and_resolution(container, webhook):
     body = client.post("/api/v1/alerts/alertmanager", json=resolved).json()
     assert len(body["resolved"]) == 1
     assert client.post("/api/v1/alerts/alertmanager", json=resolved).json()["resolved"] == [], "해소는 한 번만"
-    kinds = [job.kind for _, job in container.queue.consume("t", count=10, block_ms=10)]
+    kinds = [job.kind for _, job in system.api.queue.consume("t", count=10, block_ms=10)]
     assert kinds.count("resolved") == 1
 
 
-def test_same_fault_on_two_replicas_is_one_incident(container, webhook):
+def test_same_fault_on_two_replicas_is_one_incident(system, webhook):
     crash = webhook["alerts"][1]
     other = {**crash, "fingerprint": "other-pod", "labels": {**crash["labels"], "pod": "web-7c9f8d6b5d-9wzrt"}}
-    body = TestClient(create_app(container), headers=TOKEN).post(
+    body = TestClient(create_app(system.api), headers=TOKEN).post(
         "/api/v1/alerts/alertmanager", json={**webhook, "alerts": [crash, other]}).json()
     assert len(body["accepted"]) == 1 and body["deduplicated"] == body["accepted"]
 
 
-def test_lookup_failures_still_accept(container, webhook):
+def test_lookup_failures_still_accept(system, webhook):
     loki, _ = fakes.loki(fail=True)
-    container.__dict__.update(loki=loki, infra=None)
-    body = TestClient(create_app(container), headers=TOKEN).post("/api/v1/alerts/alertmanager", json=webhook).json()
-    exc = jobs(container)["MaemusaeUnhandledException"].incident
+    system.use(loki=loki, infra=None)
+    body = TestClient(create_app(system.api), headers=TOKEN).post("/api/v1/alerts/alertmanager", json=webhook).json()
+    exc = jobs(system)["MaemusaeUnhandledException"].incident
     assert len(body["accepted"]) == 2 and exc.evidence.stacktrace is None and exc.deploy is None
 
 
-def test_tokens_are_separate(container, webhook):
-    client = TestClient(create_app(container))
+def test_tokens_are_separate(system, webhook):
+    client = TestClient(create_app(system.api))
     url = "/api/v1/alerts/alertmanager"
     assert client.post(url, json=webhook, headers={"Authorization": "Bearer nope"}).status_code == 401
     assert client.post(url, json=webhook, headers={"Authorization": "Bearer sec-token"}).status_code == 401, \
@@ -90,6 +90,6 @@ def test_tokens_are_separate(container, webhook):
     assert client.post(url, json=webhook, headers=TOKEN).status_code == 202
 
 
-def test_malformed_payload_is_rejected_at_the_boundary(container):
-    res = TestClient(create_app(container), headers=TOKEN).post("/api/v1/alerts/alertmanager", json={"alerts": [{"status": "firing"}]})
+def test_malformed_payload_is_rejected_at_the_boundary(system):
+    res = TestClient(create_app(system.api), headers=TOKEN).post("/api/v1/alerts/alertmanager", json={"alerts": [{"status": "firing"}]})
     assert res.status_code == 422

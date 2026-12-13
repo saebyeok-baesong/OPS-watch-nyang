@@ -9,6 +9,7 @@ import psycopg
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
@@ -17,9 +18,11 @@ sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)
 
 from app.config import Settings  # noqa: E402
-from app.container import Container  # noqa: E402
-from app.db import TABLES, connect, migrate_all  # noqa: E402
+from app.api_client import OpsApi  # noqa: E402
+from app.container import ApiContainer, ApprovalsContainer, WorkerContainer  # noqa: E402
+from app.db import TABLES, connect, make_pool, migrate_all  # noqa: E402
 from app.llm.fake import demo_responder, fake_model_factory  # noqa: E402
+from app.main import create_app  # noqa: E402
 from tests.fakes import FakeDiscord, FakeGitHub, image, images_yaml  # noqa: E402
 
 DATABASE = os.environ.get("TEST_DATABASE_URL", "postgresql://ops:ops@localhost:55432/ops_test")
@@ -92,15 +95,52 @@ def github() -> FakeGitHub:
     return gh
 
 
+class System:
+    """통합 API, worker, 승인 봇. 운영과 같은 DB 계정과 토큰을 쓰고 셋 사이는 HTTP 로만 오간다.
+    Redis, Discord, GitHub 은 셋이 같은 가짜를 쓴다. db 는 테스트가 결과를 볼 때 쓰는 소유자 연결이다."""
+
+    def __init__(self, model_factory):
+        self.settings = settings()
+        self.api, self.worker, self.approvals = ApiContainer(self.settings), WorkerContainer(self.settings, model_factory), \
+            ApprovalsContainer(self.settings)
+        self.db = make_pool(self.settings)
+        for c, role in ((self.api, "ingest_app"), (self.worker, "worker_app")):
+            c.__dict__["db"] = make_pool(self.settings.model_copy(
+                update={"database_url": make_conninfo(DATABASE, user=role, password="ops")}))
+        self._clients = []
+        for c, headers in ((self.worker, WORKER_TOKEN), (self.approvals, APPROVALS_TOKEN)):
+            http = TestClient(create_app(self.api), headers=headers, raise_server_exceptions=False)
+            self._clients.append(http.__enter__())
+            c.__dict__["api"] = OpsApi(http, sleep=lambda _sec: None)
+        self.use(redis=self.api.redis)
+
+    def use(self, **parts) -> None:
+        """셋 모두의 구성 요소를 바꾼다."""
+        for c in (self.api, self.worker, self.approvals):
+            c.__dict__.update(parts)
+        self.__dict__.update(parts)
+
+    def reset(self, *names: str) -> None:
+        """설정을 바꾼 뒤 worker 의 구성 요소를 다시 만들게 한다."""
+        for name in names:
+            self.worker.__dict__.pop(name, None)
+
+    def close(self) -> None:
+        for http in self._clients:
+            http.__exit__()
+        for pool in (self.db, self.api.db, self.worker.db):
+            pool.close()
+
+
 @pytest.fixture
-def container(database, llm_calls, github, private_key) -> Container:
-    c = Container(settings(), model_factory=fake_model_factory(demo_responder, llm_calls))
+def system(database, llm_calls, github, private_key) -> System:
     truncate()
-    c.__dict__.update(discord=FakeDiscord(), infra=github.repo(private_key), loki=None, kube=None)
+    c = System(fake_model_factory(demo_responder, llm_calls))
+    c.use(discord=FakeDiscord(), infra=github.repo(private_key), loki=None, kube=None)
     yield c
     with c.db.connection() as conn:
         rows = conn.execute("SELECT detail_body FROM inf_incident_history").fetchall()
-    c.db.close()
+    c.close()
     assert [e for r in rows for e in format_errors(r["detail_body"])] == [], "히스토리의 모든 이벤트가 공통 형식이다"
 
 

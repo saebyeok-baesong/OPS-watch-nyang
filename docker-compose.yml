@@ -24,9 +24,8 @@ services:
   migrate:
     build: .
     env_file: .env
-    environment: &local
-      - DATABASE_URL=postgresql://ops:ops@postgres:5432/watchnyang
-      - REDIS_URL=redis://redis:6379/0
+    environment:
+      DATABASE_URL: postgresql://ops:ops@postgres:5432/watchnyang
     command: ["python", "-m", "app.db"]
     depends_on:
       postgres: {condition: service_healthy}
@@ -34,7 +33,9 @@ services:
   api:
     build: .
     env_file: .env
-    environment: *local
+    environment:
+      DATABASE_URL: postgresql://ingest_app:ops@postgres:5432/watchnyang
+      REDIS_URL: redis://redis:6379/0
     depends_on:
       redis: {condition: service_started}
       migrate: {condition: service_completed_successfully}
@@ -43,7 +44,10 @@ services:
   worker:
     build: .
     env_file: .env
-    environment: *local
+    environment:
+      DATABASE_URL: postgresql://worker_app:ops@postgres:5432/watchnyang
+      REDIS_URL: redis://redis:6379/0
+      OPS_API_URL: http://api:8000
     command: ["python", "-m", "app.worker"]
     depends_on:
       redis: {condition: service_started}
@@ -53,11 +57,13 @@ services:
   approvals:
     build: .
     env_file: .env
-    environment: *local
+    environment:
+      DATABASE_URL: ""   # DB 에 접속하지 않는다
+      OPS_API_URL: http://api:8000
     command: ["python", "-m", "app.approvals"]
     profiles: [discord]
     depends_on:
-      migrate: {condition: service_completed_successfully}
+      api: {condition: service_started}
 
 volumes:
   redis-data:

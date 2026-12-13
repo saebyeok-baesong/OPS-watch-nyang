@@ -4,20 +4,21 @@
 보안 결과는 비밀값을 버리고 security 스키마에 쌓는다. 요약은 워커가 하루에 한 번 한다.
 실행: uvicorn app.main:app
 """
-import hmac
 import logging
 import uuid
 from datetime import datetime, timezone
 
 import httpx
 import psycopg
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST
 from redis.exceptions import RedisError
 
+from app import records
 from app.alerts import Alert, AlertmanagerPayload, Need
-from app.container import Container
+from app.auth import Caller, allow, get_container
+from app.container import ApiContainer
 from app.core.fingerprint import fingerprint
 from app.deploys import ImagesFileError, deploy_from_history
 from app.events import Event
@@ -28,7 +29,7 @@ from app.security.findings import SecurityReportIn, Source, parse
 log = logging.getLogger("api")
 
 
-def collect_evidence(c: Container, alert: Alert, now: datetime) -> Evidence:
+def collect_evidence(c: ApiContainer, alert: Alert, now: datetime) -> Evidence:
     """조회가 실패해도 접수는 한다. 각 클라이언트가 실패를 None이나 빈 목록으로 돌려준다."""
     needs, ev = alert.kind.needs, Evidence()
     pod = alert.labels.get("pod")
@@ -47,7 +48,7 @@ def collect_evidence(c: Container, alert: Alert, now: datetime) -> Evidence:
     return ev
 
 
-def last_deploy(c: Container, app: str) -> tuple[Deploy | None, str | None]:
+def last_deploy(c: ApiContainer, app: str) -> tuple[Deploy | None, str | None]:
     """(직전 배포, 조회 실패 코드)."""
     if c.infra is None:
         return None, None
@@ -76,7 +77,7 @@ def severity_level(alert: Alert) -> str:
 
 
 
-def accept(c: Container, inc: Incident) -> tuple[str, bool]:
+def accept(c: ApiContainer, inc: Incident) -> tuple[str, bool]:
     """(장애 ID, 중복 여부). 같은 에러가 알림 폭주로 여러 번 와도 분석은 한 번만 돈다.
     큐에 넣지 못하면 장애를 남기지 않는다. 남기면 다시 온 알림이 분석되지 않을 장애에 묶인다."""
     fp = fingerprint(inc)
@@ -97,23 +98,12 @@ def accept(c: Container, inc: Incident) -> tuple[str, bool]:
     return existing, True
 
 
-def create_app(container: Container | None = None) -> FastAPI:
+def create_app(container: ApiContainer | None = None) -> FastAPI:
     app = FastAPI(title="OPS-watch-nyang", version="0.1.0")
-    app.state.container = container or Container()
+    app.state.container = container or ApiContainer()
 
-    def get_container(request: Request) -> Container:
-        return request.app.state.container
-
-    def bearer(expected: str, authorization: str) -> None:
-        token = authorization.removeprefix("Bearer ").strip()
-        if not hmac.compare_digest(token.encode(), expected.encode()):
-            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid token")
-
-    def alertmanager_auth(authorization: str = Header(default=""), c: Container = Depends(get_container)) -> None:
-        bearer(c.settings.alertmanager_token, authorization)
-
-    def security_auth(authorization: str = Header(default=""), c: Container = Depends(get_container)) -> None:
-        bearer(c.settings.security_report_token, authorization)
+    app.include_router(records.worker)
+    app.include_router(records.approvals)
 
     @app.exception_handler(RedisError)
     def queue_unavailable(_request: Request, e: RedisError) -> JSONResponse:
@@ -121,35 +111,28 @@ def create_app(container: Container | None = None) -> FastAPI:
         log.error("redis: %s", e)
         return JSONResponse({"detail": "queue unavailable"}, status.HTTP_503_SERVICE_UNAVAILABLE)
 
-    def event_sender(authorization: str = Header(default=""), c: Container = Depends(get_container)) -> str:
-        """토큰 주인의 service 이름."""
-        s = c.settings
-        token = authorization.removeprefix("Bearer ").strip().encode()
-        for expected, service in ((s.worker_token, "watchnyang-ops-worker"), (s.approvals_token, "watchnyang-ops-approvals")):
-            if hmac.compare_digest(token, expected.encode()):
-                return service
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid token")
+    @app.exception_handler(psycopg.OperationalError)
+    def database_unavailable(_request: Request, e: psycopg.OperationalError) -> JSONResponse:
+        log.error("database: %s", e)
+        return JSONResponse({"detail": "database unavailable"}, status.HTTP_503_SERVICE_UNAVAILABLE)
 
     @app.get("/livez")
     def livez() -> dict:
         return {"status": "ok"}
 
     @app.get("/readyz")
-    def readyz(c: Container = Depends(get_container)) -> dict:
+    def readyz(c: ApiContainer = Depends(get_container)) -> dict:
         """DB 만 본다. Redis 가 멈춰도 저장은 받아야 해서 Pod 를 빼지 않는다. Redis 는 지표 dependency_up 으로 알린다."""
-        try:
-            with c.db.connection(timeout=2) as conn:
-                conn.execute("SELECT 1")
-        except psycopg.Error as e:
-            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "database unavailable") from e
+        with c.db.connection(timeout=2) as conn:
+            conn.execute("SELECT 1")
         return {"status": "ok"}
 
     @app.get("/metrics", include_in_schema=False)
-    def metrics(c: Container = Depends(get_container)) -> Response:
+    def metrics(c: ApiContainer = Depends(get_container)) -> Response:
         return Response(c.metrics.render(), media_type=CONTENT_TYPE_LATEST)
 
-    @app.post("/api/v1/alerts/alertmanager", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(alertmanager_auth)])
-    def alertmanager_webhook(payload: AlertmanagerPayload, c: Container = Depends(get_container)) -> dict:
+    @app.post("/api/v1/alerts/alertmanager", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(allow("alertmanager"))])
+    def alertmanager_webhook(payload: AlertmanagerPayload, c: ApiContainer = Depends(get_container)) -> dict:
         accepted, deduplicated, already_open, resolved = [], [], [], []
         now = datetime.now(timezone.utc)
         for alert in payload.alerts:
@@ -201,14 +184,14 @@ def create_app(container: Container | None = None) -> FastAPI:
         return {"accepted": accepted, "deduplicated": deduplicated, "already_open": already_open, "resolved": resolved}
 
     @app.post("/api/v1/events")
-    def ingest_events(batch: EventBatch, sender: str = Depends(event_sender), c: Container = Depends(get_container)) -> dict:
+    def ingest_events(batch: EventBatch, sender: Caller = Depends(allow("worker", "approvals")), c: ApiContainer = Depends(get_container)) -> dict:
         """하나라도 틀리면 아무것도 저장하지 않고 틀린 항목 번호를 돌려준다.
         origin 을 붙여 다른 프로그램의 이벤트를 대신 보낼 수 있는 것은 Loki 를 읽는 worker 뿐이다."""
         rows, rejected = [], []
         for index, item in enumerate(batch.events):
-            service = sender
+            service = f"watchnyang-ops-{sender}"
             if item.origin:
-                service = ORIGIN_SERVICE.get((item.origin.namespace, item.origin.container)) if sender == "watchnyang-ops-worker" else None
+                service = ORIGIN_SERVICE.get((item.origin.namespace, item.origin.container)) if sender == "worker" else None
             try:
                 check(item.event, service)
             except InvalidEvent as e:
@@ -221,8 +204,8 @@ def create_app(container: Container | None = None) -> FastAPI:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, {"rejected": rejected})
         return {"stored": c.event_store.save(rows), "received": len(batch.events)}
 
-    @app.post("/api/v1/security/{source}", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(security_auth)])
-    def security_report(source: Source, body: SecurityReportIn, c: Container = Depends(get_container)) -> dict:
+    @app.post("/api/v1/security/{source}", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(allow("security_report"))])
+    def security_report(source: Source, body: SecurityReportIn, c: ApiContainer = Depends(get_container)) -> dict:
         try:
             findings = parse(source, body)
         except (ValueError, KeyError, TypeError, AttributeError) as e:
@@ -230,13 +213,12 @@ def create_app(container: Container | None = None) -> FastAPI:
         run_id = c.security.record_run(source, body.target, body.run_url, findings)
         return {"run_id": run_id, "findings": len(findings)}
 
-    @app.get("/api/v1/incidents/{incident_id}", dependencies=[Depends(alertmanager_auth)])
-    def get_incident(incident_id: str, c: Container = Depends(get_container)) -> dict:
+    @app.get("/api/v1/incidents/{incident_id}", dependencies=[Depends(allow("alertmanager", "approvals"))])
+    def get_incident(incident_id: str, c: ApiContainer = Depends(get_container)) -> dict:
         record = c.store.get(incident_id)
         if record is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "incident not found")
-        return {"incident_id": record.id, "status": record.status, "fingerprint": record.fingerprint,
-                "incident": record.incident.model_dump(mode="json"), "actions": c.store.actions(incident_id), **record.result}
+        return {**record.model_dump(mode="json"), "actions": c.store.actions(incident_id)}
 
     return app
 

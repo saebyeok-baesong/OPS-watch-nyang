@@ -11,17 +11,17 @@ def incident() -> Incident:
                     message="m", occurred_at=datetime.now(timezone.utc))
 
 
-def test_concurrent_incidents_get_distinct_consecutive_display_ids(container):
+def test_concurrent_incidents_get_distinct_consecutive_display_ids(system):
     with ThreadPoolExecutor(5) as pool:
-        list(pool.map(lambda i: container.store.create(f"inc{i}", "fp", incident()), range(12)))
-    with container.db.connection() as conn:
+        list(pool.map(lambda i: system.api.store.create(f"inc{i}", "fp", incident()), range(12)))
+    with system.db.connection() as conn:
         ids = [r["display_id"] for r in conn.execute("SELECT display_id FROM inf_incident_info").fetchall()]
     assert all(re.fullmatch(r"INF-\d{8}-\d{2}", i) for i in ids)
     assert sorted(int(i[-2:]) for i in ids) == list(range(1, 13))
 
 
-def test_click_on_an_unknown_incident_is_recorded(container):
-    with container.db.connection() as conn:
+def test_click_on_an_unknown_incident_is_recorded(system):
+    with system.db.connection() as conn:
         conn.execute("INSERT INTO inf_action_click (incident_id, action, discord_user_id, clicked_at, result)"
                      " VALUES ('missing', 'rollback_approve', '1', now(), 'unknown')")
         assert conn.execute("SELECT count(*) AS n FROM inf_action_click").fetchone()["n"] == 1

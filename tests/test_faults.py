@@ -44,13 +44,13 @@ def fail_open_pr(c, monkeypatch):
 
 
 def first_delivery(c):
-    [(msg_id, job)] = list(c.queue.consume("w1", count=1, block_ms=10))
+    [(msg_id, job)] = list(c.api.queue.consume("w1", count=1, block_ms=10))
     return msg_id, job
 
 
 def redeliver(c):
     """다른 워커(w2)가 죽은 워커의 메시지를 회수한다. 운영에서는 queue_claim_idle_ms(15분) 뒤다."""
-    [(msg_id, job)] = c.queue.reclaim_stale("w2", min_idle_ms=0)
+    [(msg_id, job)] = c.api.queue.reclaim_stale("w2", min_idle_ms=0)
     return msg_id, job
 
 
@@ -82,18 +82,18 @@ def test_S1_worker_killed_anywhere_still_one_card_with_a_working_button(evidence
     c = evidence
     [incident_id] = post(c, webhook, 0)["accepted"]
     target, name, nth, after = CRASH_POINTS[point]
-    kill_once(getattr(c, target), name, monkeypatch, nth=nth, after=after)
+    kill_once(getattr(c.worker, target), name, monkeypatch, nth=nth, after=after)
     msg_id, job = first_delivery(c)
     with pytest.raises(WorkerKilled):
-        process(c, msg_id, job)
+        process(c.worker, msg_id, job)
     monkeypatch.undo()
 
-    process(c, *redeliver(c))
+    process(c.worker, *redeliver(c))
 
     assert len(incident_cards(c)) == 1 and len(cards_with_button(c)) == 1
     assert len(github.pulls) == 1
-    assert c.queue.reclaim_stale("w3", min_idle_ms=0) == [], "메시지는 XACK 되었다"
-    assert approve(c.store, c.infra, incident_id, "U-ALICE", [INFRA_ROLE], [INFRA_ROLE]).status == Status.MERGED
+    assert c.api.queue.reclaim_stale("w3", min_idle_ms=0) == [], "메시지는 XACK 되었다"
+    assert approve(c.approvals.store, c.infra, incident_id, "U-ALICE", [INFRA_ROLE], [INFRA_ROLE]).status == Status.MERGED
 
 
 def test_S1_redelivery_after_ack_crash_keeps_the_pr_even_if_github_fails(evidence, webhook, github, monkeypatch):
@@ -102,34 +102,34 @@ def test_S1_redelivery_after_ack_crash_keeps_the_pr_even_if_github_fails(evidenc
     지킬 것: 기록에 있는 rollback_pr 을 다시 쓰므로 GitHub 를 부르지 않고 버튼이 그대로 동작한다. 모델 S1(ButtonWorks), 변형 M2."""
     c = evidence
     [incident_id] = post(c, webhook, 0)["accepted"]
-    kill_once(c.queue, "ack", monkeypatch)
+    kill_once(c.worker.queue, "ack", monkeypatch)
     msg_id, job = first_delivery(c)
     with pytest.raises(WorkerKilled):
-        process(c, msg_id, job)
+        process(c.worker, msg_id, job)
     monkeypatch.undo()
     fail_open_pr(c, monkeypatch)
 
-    process(c, *redeliver(c))
+    process(c.worker, *redeliver(c))
 
-    assert c.store.get(incident_id).result["rollback_pr"] is not None
+    assert c.api.store.get(incident_id).result["rollback_pr"] is not None
     assert len(incident_cards(c)) == 1
     monkeypatch.undo()
-    assert approve(c.store, c.infra, incident_id, "U-ALICE", [INFRA_ROLE], [INFRA_ROLE]).status == Status.MERGED
+    assert approve(c.approvals.store, c.infra, incident_id, "U-ALICE", [INFRA_ROLE], [INFRA_ROLE]).status == Status.MERGED
 
 
 # ---------------------------------------------------------------------------
 # S2: 두 사람이 동시에 눌러도 롤백 실행은 한 번
 
-def test_S2_two_approvers_at_the_same_moment_merge_once(container, github):
+def test_S2_two_approvers_at_the_same_moment_merge_once(system, github):
     """주입: 승인 역할을 가진 두 사람이 같은 순간에 승인 버튼을 누른다(스레드 두 개, 동시에 approve).
     재현: 장애 채널에서 인프라팀과 풀스택이 같이 버튼을 누르는 일.
     지킬 것: actions (incident_id, action) unique 제약으로 _merge 는 한 번만 돈다. 모델 S2(ExecuteOnce), 변형 M3."""
-    with_proposal(container, github)
+    with_proposal(system, github)
     barrier, results = threading.Barrier(2), []
 
     def click(user):
         barrier.wait()
-        results.append(approve(container.store, container.infra, "inc1", user, [INFRA_ROLE], [INFRA_ROLE]).status)
+        results.append(approve(system.approvals.store, system.infra, "inc1", user, [INFRA_ROLE], [INFRA_ROLE]).status)
 
     threads = [threading.Thread(target=click, args=(u,)) for u in ("U-ALICE", "U-BOB")]
     for t in threads:
@@ -156,19 +156,19 @@ def test_F1_failed_analysis_and_worker_killed_still_posts_one_failure_card(evide
 
     c = evidence
     monkeypatch.setattr(Nodes, "classify", llm_down)
-    c.__dict__.pop("graph", None)
+    c.reset("graph")
     post(c, webhook, 0)
     target, name = point.split(".")
-    original = kill_once(getattr(c, target), name, monkeypatch)
+    original = kill_once(getattr(c.worker, target), name, monkeypatch)
     msg_id, job = first_delivery(c)
     with pytest.raises(WorkerKilled):
-        process(c, msg_id, job)
-    monkeypatch.setattr(getattr(c, target), name, original)
+        process(c.worker, msg_id, job)
+    monkeypatch.setattr(getattr(c.worker, target), name, original)
 
-    process(c, *redeliver(c))
+    process(c.worker, *redeliver(c))
 
     assert len(incident_cards(c)) == 1, f"장애 알림 {len(incident_cards(c))}개"
-    assert c.queue.reclaim_stale("w3", min_idle_ms=0) == [] and c.queue.depth()["dead_letters"] == 1
+    assert c.api.queue.reclaim_stale("w3", min_idle_ms=0) == [] and c.api.queue.depth()["dead_letters"] == 1
 
 
 @pytest.mark.xfail(strict=True, reason="F2: 두 워커가 같은 메시지를 처리하면 둘 다 card_message_id 가 없다고 본다")
@@ -184,11 +184,11 @@ def test_F2_heartbeat_lost_two_workers_post_two_cards(evidence, webhook, monkeyp
     def post_while_w2_runs(channel, message, reply_to=None):
         if not reentered["done"]:
             reentered["done"] = True
-            process(c, *redeliver(c))
+            process(c.worker, *redeliver(c))
         return real_post(channel, message, reply_to)
 
     monkeypatch.setattr(c.discord, "post", post_while_w2_runs)
-    process(c, *first_delivery(c))
+    process(c.worker, *first_delivery(c))
 
     assert len(incident_cards(c)) == 1, f"장애 알림 {len(incident_cards(c))}개"
 
@@ -214,31 +214,31 @@ def test_F3_heartbeat_lost_and_github_error_break_the_rollback_button(evidence, 
         return real_open(*args, **kwargs)
 
     monkeypatch.setattr(c.infra, "open_rollback_pr", open_pr)
-    w2 = threading.Thread(target=process, args=(c, *w2_msg), name="w2")
+    w2 = threading.Thread(target=process, args=(c.worker, *w2_msg), name="w2")
     w2.start()
     assert w2_waiting.wait(30)
-    process(c, *w1_msg)
+    process(c.worker, *w1_msg)
     w1_done.set()
     w2.join(30)
     monkeypatch.undo()
 
     assert cards_with_button(c), "w1 이 롤백 버튼을 올렸다"
-    assert approve(c.store, c.infra, incident_id, "U-ALICE", [INFRA_ROLE], [INFRA_ROLE]).status == Status.MERGED
+    assert approve(c.approvals.store, c.infra, incident_id, "U-ALICE", [INFRA_ROLE], [INFRA_ROLE]).status == Status.MERGED
 
 
 @pytest.mark.xfail(strict=True, reason="F4: start_action 뒤 죽으면 actions 가 running 으로 남아 다시 승인할 수 없다")
-def test_F4_approvals_killed_mid_merge_leaves_rollback_stuck(container, github, monkeypatch):
+def test_F4_approvals_killed_mid_merge_leaves_rollback_stuck(system, github, monkeypatch):
     """주입: 승인 봇(approvals)이 start_action 뒤, merge 전에 죽는다(Pod 재시작, OOM).
     재현: 승인한 사람이 다시 눌러도 "이미 승인되어 실행했거나 실행 중인 조치입니다"만 나오고 롤백은 merge 되지 않는다.
     지킬 것: 끝나지 않은 승인은 다시 할 수 있다. 모델 F4(NoStuckApproval)."""
-    with_proposal(container, github)
-    kill_once(container.infra, "current_images", monkeypatch)
+    with_proposal(system, github)
+    kill_once(system.infra, "current_images", monkeypatch)
     with pytest.raises(WorkerKilled):
-        approve(container.store, container.infra, "inc1", "U-ALICE", [INFRA_ROLE], [INFRA_ROLE])
+        approve(system.approvals.store, system.infra, "inc1", "U-ALICE", [INFRA_ROLE], [INFRA_ROLE])
     monkeypatch.undo()
 
-    again = approve(container.store, container.infra, "inc1", "U-ALICE", [INFRA_ROLE], [INFRA_ROLE])
-    assert again.status == Status.MERGED, f"다시 승인한 결과 {again.status}, actions {container.store.actions('inc1')}"
+    again = approve(system.approvals.store, system.infra, "inc1", "U-ALICE", [INFRA_ROLE], [INFRA_ROLE])
+    assert again.status == Status.MERGED, f"다시 승인한 결과 {again.status}, actions {system.api.store.actions('inc1')}"
 
 
 @pytest.mark.xfail(strict=True, reason="K1: 게시와 set_card 사이에 죽으면 두 번 간다. worker.py 주석이 받아들인 틈")
@@ -248,12 +248,12 @@ def test_K1_killed_between_post_and_set_card_posts_twice(evidence, webhook, monk
     지킬 것: 장애 알림은 한 번. 모델 K1(CardOnce, CrashAfterPost)."""
     c = evidence
     post(c, webhook, 0)
-    kill_once(c.store, "set_card", monkeypatch)
+    kill_once(c.worker.store, "set_card", monkeypatch)
     msg_id, job = first_delivery(c)
     with pytest.raises(WorkerKilled):
-        process(c, msg_id, job)
+        process(c.worker, msg_id, job)
     monkeypatch.undo()
 
-    process(c, *redeliver(c))
+    process(c.worker, *redeliver(c))
 
     assert len(incident_cards(c)) == 1, f"장애 알림 {len(incident_cards(c))}개"

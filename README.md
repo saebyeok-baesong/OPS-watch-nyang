@@ -31,7 +31,8 @@ flowchart LR
     ING --> SDB[(RDS ops<br/>security)]
     KB[kube-bench Job] -->|POST| HOOK
     HOOK --> SDB
-    W -->|매일| SDB
+    W -->|분석 결과, 비용, 보안 보고 저장| HOOK
+    BOT -->|승인 기록 저장| HOOK
     W -->|보안 보고| DS[Discord 보안 채널]
 ```
 
@@ -55,6 +56,8 @@ flowchart LR
 | `app/rollback.py` | 롤백 제안 조건, PR 내용, 승인 처리(권한, 중복, 제안 뒤 변경 확인, PR diff 확인, merge) |
 | `app/main.py` | api 진입점. 알림 webhook, kube-bench 결과 webhook, 장애 조회, `/livez`, `/readyz`, `/metrics` |
 | `app/events.py`, `app/ingest.py` | 공통 이벤트를 stdout 에 남기는 쪽과, 통합 API 에서 검사해 장애 히스토리에 넣는 쪽. 저장이 실패해도 로그를 다시 보내면 같은 행이 된다 |
+| `app/records.py`, `app/api_client.py`, `app/auth.py` | worker 와 승인 봇이 저장하는 주소와 그것을 부르는 쪽, 프로그램별 토큰 |
+| `app/container.py` | 프로그램별 의존성 조립. DB 에 쓰는 구성 요소는 `ApiContainer` 에만 있다 |
 | `app/worker.py` | worker 진입점. 큐 소비, 그래프 실행, 롤백 PR 열기, 메시지 게시, 해소 확인, 보안 보고 시각 확인 |
 | `app/approvals.py` | approvals 진입점. Discord Gateway 봇. 버튼 클릭을 받아 `rollback.approve`를 부른다. `approve <장애 ID> --by <이름>`은 Discord 없이 승인한다(`CLI_APPROVAL_ENABLED`) |
 | `app/graph/` | LangGraph 노드와 흐름. 체크포인터는 langgraph 스키마 |
@@ -111,8 +114,9 @@ flowchart LR
 | `SECURITY_REPORT_TOKEN` | api | kube-bench Job이 보내는 값. 장애 접수 토큰과 나눴다 |
 | `WORKER_TOKEN`, `APPROVALS_TOKEN` | api와 각 프로그램 | worker와 승인 봇이 통합 API 에 보낼 때 쓰는 값. 서로의 이름으로 보낼 수 없게 나눴다 |
 | `REDIS_URL` | api, worker | 큐와 캐시 |
-| `DATABASE_URL` | 전부 | RDS ops 의 DB `watchnyang`. 스키마 `incident`(장애, 런북 벡터, LLM 호출, 조치), `security`(스캔 결과, 일일 보고, 가져온 S3 키), `langgraph`(체크포인트) |
-| `DB_IAM_AUTH`, `DB_POOL_MAX` | 전부 | `true`면 비밀번호 대신 IAM 토큰으로 접속한다. 프로세스 하나의 최대 연결 수(기본 4) |
+| `DATABASE_URL` | api, worker, migrate | RDS ops 의 DB `watchnyang`. 스키마 `incident`(장애, 런북 벡터, LLM 호출, 조치), `security`(스캔 결과, 일일 보고, 가져온 S3 키), `langgraph`(체크포인트) |
+| `OPS_API_URL` | worker, approvals | 저장을 보낼 통합 API 주소 |
+| `DB_IAM_AUTH`, `DB_POOL_MAX` | api, worker, migrate | `true`면 비밀번호 대신 IAM 토큰으로 접속한다. 프로세스 하나의 최대 연결 수(기본 4) |
 | `OPENAI_API_KEY` | worker | LLM 호출 |
 | `LIGHT_MODEL`, `HEAVY_MODEL` | worker | `openai:<모델>` 형식. 기본값은 쓰기 전에 OpenAI 모델 목록에서 확인한다 |
 | `MODEL_PRICES` | worker | 100만 토큰당 [입력, 출력] USD. 비용 기록과 예산 상한의 근거 |
@@ -131,6 +135,8 @@ flowchart LR
 
 ## 지키는 것
 
+- `incident`, `security` 스키마에 쓰는 것은 api 뿐입니다. worker 는 읽기만 하는 계정으로 접속하고, 승인 봇은 DB 에 접속하지 않습니다.
+- api 가 멈추면 worker 는 저장할 수 있을 때까지 기다립니다. 저장하지 못한 채 다음 AI 호출을 하지 않습니다. 승인 봇은 승인을 저장하지 못하면 merge 하지 않고 다시 눌러 달라고 답합니다.
 - 같은 장애는 한 번만 분석합니다. 지문 중복 제거(Redis, 10분)와 열린 알림 확인(같은 Alertmanager fingerprint가 해소 전이면 새 장애를 만들지 않음)이 함께 막습니다.
 - 같은 장애의 롤백은 한 번만 merge합니다. `inf_action (incident_id, action)` unique 제약이 동시 클릭도 막습니다.
 - merge 직전에 다시 확인합니다. `images.yaml`의 그 앱 이미지가 제안 때와 다르거나 PR에 커밋이 더해졌으면 merge하지 않습니다.

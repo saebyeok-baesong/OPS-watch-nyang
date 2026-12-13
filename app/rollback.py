@@ -3,6 +3,7 @@
 
 조치 대상과 이미지는 알림 라벨과 INFRA git 이력에서만 정한다. LLM 출력은 쓰지 않는다.
 """
+import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -11,9 +12,11 @@ import yaml
 from pydantic import BaseModel
 
 from app.alerts import ALERT_KINDS
+from app.api_client import ApiUnavailable
 from app.deploys import ROLLBACK_MARK, ImagesFileError, parse_images
 from app.incident import Incident
 
+log = logging.getLogger(__name__)
 ACTION = "rollback"
 
 
@@ -81,6 +84,7 @@ class Status(StrEnum):
     NOT_ALLOWED = "not_allowed"
     NO_PROPOSAL = "no_proposal"
     UNKNOWN = "unknown"
+    UNAVAILABLE = "unavailable"   # 통합 API 에 저장하지 못했다. merge 하지 않았다
 
 
 @dataclass(frozen=True)
@@ -94,18 +98,27 @@ def approve(store, infra, incident_id: str, approver: str, approver_roles: list[
     """버튼 값은 장애 ID뿐이다. 무엇을 merge할지는 장애 기록에서 다시 읽고, merge 직전에 배포가 그대로인지 다시 본다."""
     if not set(approver_roles) & set(allowed_roles):
         return Approval(Status.NOT_ALLOWED)
-    record = store.get(incident_id)
+    try:
+        record = store.get(incident_id)
+    except ApiUnavailable as e:
+        return Approval(Status.UNAVAILABLE, str(e))
     if record is None:
         return Approval(Status.UNKNOWN)
     raw = record.result.get("rollback_pr")
     if not raw or infra is None:
         return Approval(Status.NO_PROPOSAL)
     pr = RollbackPR.model_validate(raw)
-    if not store.start_action(incident_id, ACTION, pr.plan.app, approver):
-        return Approval(Status.ALREADY, pr=pr)
+    try:
+        if not store.start_action(incident_id, ACTION, pr.plan.app, approver):
+            return Approval(Status.ALREADY, pr=pr)
+    except ApiUnavailable as e:
+        return Approval(Status.UNAVAILABLE, str(e), pr)
 
     status, detail = _merge(infra, pr)
-    store.finish_action(incident_id, ACTION, status, detail[-4000:])
+    try:
+        store.finish_action(incident_id, ACTION, status, detail[-4000:])
+    except ApiUnavailable:
+        log.exception("%s 롤백 결과(%s)를 저장하지 못했다", incident_id, status)
     return Approval(status, detail, pr)
 
 

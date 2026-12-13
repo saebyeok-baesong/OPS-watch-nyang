@@ -17,10 +17,10 @@ class Settings(BaseSettings):
     # 이벤트와 기록을 보내는 프로그램마다 다르다
     worker_token: str = "change-me-worker"
     approvals_token: str = "change-me-approvals"
+    # worker 와 승인 봇이 저장을 보내는 주소
+    ops_api_url: str = "http://localhost:8000"
     dedupe_ttl_sec: int = 600
 
-    # 이벤트 로그(app/events.py). 프로세스마다 SERVICE_NAME 을 다르게 준다(watchnyang-ops-api, -worker, -approvals)
-    service_name: str = "watchnyang-ops-api"
     environment: Environment = "development"
     # 승인한 사람의 Discord ID 를 가명(op_v1_...)으로 바꾸는 HMAC 키
     actor_hmac_key: str = "change-me-actor"

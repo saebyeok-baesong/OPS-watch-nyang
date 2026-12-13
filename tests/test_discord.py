@@ -105,23 +105,23 @@ def test_client_retries_rate_limit_and_unreachable_discord():
     assert len(calls) == 3
 
 
-def test_click_by_infra_merges_removes_the_button_and_replies_on_the_card(container, github):
-    with_proposal(container, github)
-    status, private = handle_click(container, "inc1", "U-ALICE", [INFRA_ROLE], "C-INC", "m1")
+def test_click_by_infra_merges_removes_the_button_and_replies_on_the_card(system, github):
+    with_proposal(system, github)
+    status, private = handle_click(system.approvals, "inc1", "U-ALICE", [INFRA_ROLE], "C-INC", "m1")
     assert (status, private) == ("merged", "")
-    assert container.discord.edits == [("C-INC", "m1", {"components": []})]
-    [(channel, msg, reply_to)] = container.discord.posts
+    assert system.discord.edits == [("C-INC", "m1", {"components": []})]
+    [(channel, msg, reply_to)] = system.discord.posts
     assert (channel, reply_to) == ("C-INC", "m1") and msg["content"].startswith("✅ 롤백 PR merge") and "<@U-ALICE>" in msg["content"]
 
-    status, private = handle_click(container, "inc1", "U-BOB", [INFRA_ROLE], "C-INC", "m1")
-    assert status == "already" and "이미 승인" in private and len(container.discord.posts) == 1
+    status, private = handle_click(system.approvals, "inc1", "U-BOB", [INFRA_ROLE], "C-INC", "m1")
+    assert status == "already" and "이미 승인" in private and len(system.discord.posts) == 1
 
 
-def test_click_by_someone_else_is_answered_privately(container, github):
-    with_proposal(container, github)
-    status, private = handle_click(container, "inc1", "U-DEV", ["R-FULLSTACK"], "C-INC", "m1")
+def test_click_by_someone_else_is_answered_privately(system, github):
+    with_proposal(system, github)
+    status, private = handle_click(system.approvals, "inc1", "U-DEV", ["R-FULLSTACK"], "C-INC", "m1")
     assert status == "not_allowed" and "승인 역할" in private
-    assert container.discord.posts == [] and container.discord.edits == []
+    assert system.discord.posts == [] and system.discord.edits == []
 
 
 def test_window_edge_is_inclusive():

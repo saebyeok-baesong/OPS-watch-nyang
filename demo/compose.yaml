@@ -6,8 +6,10 @@ name: watchnyang-demo
 x-ops: &ops
   image: watchnyang-ops:demo
   pull_policy: never
-  environment:
-    DATABASE_URL: postgresql://ops:ops@ops-postgres:5432/watchnyang
+  environment: &ops-env
+    OPS_API_URL: http://ops-api:8000
+    WORKER_TOKEN: demo-worker-token
+    APPROVALS_TOKEN: demo-approvals-token
     REDIS_URL: redis://ops-redis:6379/0
     ALERTMANAGER_TOKEN: demo-alertmanager-token
     SECURITY_REPORT_TOKEN: demo-security-token
@@ -144,12 +146,18 @@ services:
 
   ops-migrate:
     <<: *ops
+    environment:
+      <<: *ops-env
+      DATABASE_URL: postgresql://ops:ops@ops-postgres:5432/watchnyang
     command: ["python", "-m", "app.db"]
     depends_on:
       ops-postgres: {condition: service_healthy}
 
   ops-api:
     <<: *ops
+    environment:
+      <<: *ops-env
+      DATABASE_URL: postgresql://ingest_app:ops@ops-postgres:5432/watchnyang
     ports: ["18000:8000"]
     depends_on:
       ops-redis: {condition: service_started}
@@ -157,18 +165,21 @@ services:
 
   ops-worker:
     <<: *ops
+    environment:
+      <<: *ops-env
+      DATABASE_URL: postgresql://worker_app:ops@ops-postgres:5432/watchnyang
     command: ["python", "-m", "app.worker"]
     depends_on:
       ops-redis: {condition: service_started}
       ops-migrate: {condition: service_completed_successfully}
 
-  # DISCORD_BOT_TOKEN이 있을 때만 lib.sh가 discord 프로필을 켠다
+  # DISCORD_BOT_TOKEN이 있을 때만 lib.sh가 discord 프로필을 켠다. DB 접속 정보가 없다
   ops-approvals:
     <<: *ops
     command: ["python", "-m", "app.approvals"]
     profiles: [discord]
     depends_on:
-      ops-migrate: {condition: service_completed_successfully}
+      ops-api: {condition: service_started}
 
 networks:
   default:

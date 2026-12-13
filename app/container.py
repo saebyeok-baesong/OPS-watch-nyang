@@ -1,8 +1,16 @@
-"""의존성 조립. api, worker, approvals 세 진입점이 같은 구성 요소를 공유한다. 테스트는 속성을 바꿔 끼운다."""
+"""의존성 조립. 프로그램마다 하나씩이다. 테스트는 속성을 바꿔 끼운다.
+
+ApiContainer        통합 API. incident, security 스키마에 쓰는 것은 이것뿐이다
+WorkerContainer     분석과 보고. DB 는 읽기만 하고(체크포인트 제외) 저장은 통합 API 로 보낸다
+ApprovalsContainer  Discord 승인 봇. DB 에 접속하지 않는다
+"""
 from collections.abc import Callable
 from functools import cached_property
 from typing import Any
 
+import httpx
+
+from app.api_client import ApprovalIncidents, OpsApi, WorkerIncidents, WorkerSecurity
 from app.config import Settings, get_settings
 from app.core.queue import IncidentQueue
 from app.core.store import IncidentStore
@@ -21,17 +29,14 @@ from app.security.store import SecurityStore
 
 
 class Container:
-    def __init__(self, settings: Settings | None = None, model_factory: Callable[[str], Any] | None = None):
+    service: str  # 공통 이벤트의 service
+
+    def __init__(self, settings: Settings | None = None):
         self.settings = settings or get_settings()
-        self.model_factory = model_factory or default_model_factory
 
     @cached_property
     def redis(self):
         return make_redis(self.settings.redis_url)
-
-    @cached_property
-    def db(self):
-        return make_pool(self.settings)
 
     @cached_property
     def queue(self) -> IncidentQueue:
@@ -39,64 +44,14 @@ class Container:
         return IncidentQueue(self.redis, s.queue_stream, s.queue_group, s.queue_dlq_stream)
 
     @cached_property
-    def metrics(self) -> Metrics:
-        return Metrics(self.queue)
+    def db(self):
+        return make_pool(self.settings)
 
     @cached_property
     def events(self) -> EventLog:
         s = self.settings
-        return EventLog(self.save_event, self.store.display_id, service=s.service_name, environment=s.environment,
+        return EventLog(self.save_event, self.store.display_id, service=self.service, environment=s.environment,
                         actor_hmac_key=s.actor_hmac_key)
-
-    @cached_property
-    def event_store(self) -> EventStore:
-        return EventStore(self.db)
-
-    def save_event(self, event: dict) -> None:
-        check(event, self.settings.service_name)
-        if row := history_row(event):
-            self.event_store.save([row])
-
-    @cached_property
-    def store(self) -> IncidentStore:
-        return IncidentStore(self.db)
-
-    @cached_property
-    def security(self) -> SecurityStore:
-        return SecurityStore(self.db)
-
-    @cached_property
-    def embedder(self) -> CachedEmbedder:
-        return build_embedder(self.settings.embedding_provider, self.settings.embedding_model, self.redis)
-
-    @cached_property
-    def ingestor(self) -> IncrementalIngestor:
-        return IncrementalIngestor(self.db, self.embedder, self.redis)
-
-    @cached_property
-    def retriever(self) -> Retriever:
-        return Retriever(self.db, self.embedder, self.redis, self.settings.retrieval_cache_ttl_sec)
-
-    @cached_property
-    def cost(self) -> CostTracker:
-        return CostTracker(self.db, self.settings.model_prices, self.settings.incident_budget_usd)
-
-    @cached_property
-    def router(self) -> LLMRouter:
-        s = self.settings
-        return LLMRouter(s.light_model, s.heavy_model, self.redis, self.cost, s.llm_cache_ttl_sec, self.model_factory)
-
-    @cached_property
-    def loki(self):
-        from app.sources.loki import LokiClient
-
-        return LokiClient(self.settings.loki_url) if self.settings.loki_url else None
-
-    @cached_property
-    def kube(self):
-        from app.sources.kube import Kube, in_cluster
-
-        return Kube() if in_cluster() else None
 
     @cached_property
     def infra(self):
@@ -110,15 +65,99 @@ class Container:
         return make_infra_repo(self.settings)
 
     @cached_property
+    def discord(self) -> DiscordClient:
+        return DiscordClient(self.settings.discord_bot_token)
+
+    def _client(self, token: str) -> OpsApi:
+        return OpsApi(httpx.Client(base_url=self.settings.ops_api_url, timeout=10, headers={"Authorization": f"Bearer {token}"}))
+
+
+class ApiContainer(Container):
+    service = "watchnyang-ops-api"
+
+    @cached_property
+    def metrics(self) -> Metrics:
+        return Metrics(self.queue)
+
+    @cached_property
+    def store(self) -> IncidentStore:
+        return IncidentStore(self.db)
+
+    @cached_property
+    def security(self) -> SecurityStore:
+        return SecurityStore(self.db)
+
+    @cached_property
+    def event_store(self) -> EventStore:
+        return EventStore(self.db)
+
+    def save_event(self, event: dict) -> None:
+        check(event, self.service)
+        if row := history_row(event):
+            self.event_store.save([row])
+
+    @cached_property
+    def loki(self):
+        from app.sources.loki import LokiClient
+
+        return LokiClient(self.settings.loki_url) if self.settings.loki_url else None
+
+    @cached_property
+    def kube(self):
+        from app.sources.kube import Kube, in_cluster
+
+        return Kube() if in_cluster() else None
+
+
+class WorkerContainer(Container):
+    service = "watchnyang-ops-worker"
+
+    def __init__(self, settings: Settings | None = None, model_factory: Callable[[str], Any] | None = None):
+        super().__init__(settings)
+        self.model_factory = model_factory or default_model_factory
+
+    @cached_property
+    def api(self) -> OpsApi:
+        return self._client(self.settings.worker_token)
+
+    def save_event(self, event: dict) -> None:
+        self.api.send_event(event)
+
+    @cached_property
+    def store(self) -> WorkerIncidents:
+        return WorkerIncidents(self.db, self.api)
+
+    @cached_property
+    def security(self) -> WorkerSecurity:
+        return WorkerSecurity(self.db, self.api)
+
+    @cached_property
+    def embedder(self) -> CachedEmbedder:
+        return build_embedder(self.settings.embedding_provider, self.settings.embedding_model, self.redis)
+
+    @cached_property
+    def ingestor(self) -> IncrementalIngestor:
+        return IncrementalIngestor(self.db, self.embedder, self.redis, self.api.save_document)
+
+    @cached_property
+    def retriever(self) -> Retriever:
+        return Retriever(self.db, self.embedder, self.redis, self.settings.retrieval_cache_ttl_sec)
+
+    @cached_property
+    def cost(self) -> CostTracker:
+        return CostTracker(self.db, self.settings.model_prices, self.settings.incident_budget_usd, self.api.save_call)
+
+    @cached_property
+    def router(self) -> LLMRouter:
+        s = self.settings
+        return LLMRouter(s.light_model, s.heavy_model, self.redis, self.cost, s.llm_cache_ttl_sec, self.model_factory)
+
+    @cached_property
     def source(self):
         """SERVICE 소스. 코드 읽기 App 설정이 없으면 None이고, 코드 근거와 수정안이 빠진다."""
         from app.sources.service import make_service_source
 
         return make_service_source(self.settings)
-
-    @cached_property
-    def discord(self) -> DiscordClient:
-        return DiscordClient(self.settings.discord_bot_token)
 
     @cached_property
     def graph(self):
@@ -134,3 +173,22 @@ class Container:
 
         s = self.settings
         return SecurityDigest(self.security, self.router, self.discord, s.discord_security_channel_id, s.security_report_hour_kst)
+
+
+class ApprovalsContainer(Container):
+    service = "watchnyang-ops-approvals"
+
+    @property
+    def db(self):
+        raise RuntimeError("승인 봇은 DB 에 접속하지 않는다")
+
+    @cached_property
+    def api(self) -> OpsApi:
+        return self._client(self.settings.approvals_token)
+
+    def save_event(self, event: dict) -> None:
+        self.api.send_event(event)
+
+    @cached_property
+    def store(self) -> ApprovalIncidents:
+        return ApprovalIncidents(self.api)
