@@ -28,7 +28,7 @@ flowchart LR
     INFRA -->|sync| ARGO[Argo CD]
     CI[GitHub Actions<br/>Trivy, gitleaks] -->|PutObject| S3[(S3 security-scans)]
     S3 -->|ListBucket, GetObject| ING[ingest-s3 CronJob]
-    ING --> SDB[(RDS security)]
+    ING --> SDB[(RDS ops<br/>security)]
     KB[kube-bench Job] -->|POST| HOOK
     HOOK --> SDB
     W -->|매일| SDB
@@ -43,7 +43,7 @@ flowchart LR
 | 4 분석 | 분류(경량 모델, 지문 캐시) -> 런북 검색(pgvector + 키워드) -> 코드 수정이 필요하면 스택트레이스 위치의 SERVICE 코드로 원인 분석 -> 수정 코드 생성(고성능 모델, diff가 아니면 사유를 붙여 한 번 더) -> diff 분석(바뀐 함수, 시그니처 변경) -> 영향 범위(import 그래프 역추적, 위험도). 장애당 비용 상한 | `app/graph/`, `app/llm/`, `app/rag/`, `app/analysis/` |
 | 5 보고 | 장애 하나에 장애 알림 하나. 요약, 근거, 원인, 수정안과 영향 범위와 diff, 런북 링크, 배포 직후면 롤백 버튼 | `app/discord/cards.py`, `app/worker.py` |
 | 6 조치 | 승인 역할(처음에는 풀스택, 인프라, 보안팀) 중 하나를 가진 사람만 승인. PR이 `images.yaml` 그 앱 한 줄만 바꾸는지 다시 보고 merge하고 기록. 알림이 해소되면 메시지에 해소 확인 | `app/rollback.py`, `app/approvals.py` |
-| 보안 일일 보고 | CI 스캔은 S3에서, kube-bench는 api로 받아 비밀값 없이 security DB에 쌓고, 매일 9시(KST)에 요약해 보안 채널에 올린다 | `app/security/`, [docs/security-reports.md](docs/security-reports.md) |
+| 보안 일일 보고 | CI 스캔은 S3에서, kube-bench는 api로 받아 비밀값 없이 security 스키마에 쌓고, 매일 9시(KST)에 요약해 보안 채널에 올린다 | `app/security/`, [docs/security-reports.md](docs/security-reports.md) |
 
 ## 모듈
 
@@ -56,15 +56,15 @@ flowchart LR
 | `app/main.py` | api 진입점. 알림 webhook, kube-bench 결과 webhook, 장애 조회, `/healthz`, `/metrics` |
 | `app/worker.py` | worker 진입점. 큐 소비, 그래프 실행, 롤백 PR 열기, 메시지 게시, 해소 확인, 보안 보고 시각 확인 |
 | `app/approvals.py` | approvals 진입점. Discord Gateway 봇. 버튼 클릭을 받아 `rollback.approve`를 부른다. `approve <장애 ID> --by <이름>`은 Discord 없이 승인한다(`CLI_APPROVAL_ENABLED`) |
-| `app/graph/` | LangGraph 노드와 흐름. 체크포인터는 incident DB |
+| `app/graph/` | LangGraph 노드와 흐름. 체크포인터는 langgraph 스키마 |
 | `app/llm/` | 모델 분리와 응답 캐시(`router.py`), 비용과 예산(`cost.py`), 프롬프트, 출력 스키마, 가짜 LLM |
 | `app/rag/` | 문단 경계 청킹, 임베딩 캐시, 증분 수집, 메타데이터 필터 + 벡터 + 키워드(RRF) 검색 |
 | `app/analysis/` | 코드 근거 자르기(`code_context.py`), diff 분석(`diff.py`), 영향 범위(`impact.py`). 지금은 Python(api, SERVICE `backend/`)만 본다 |
 | `app/sources/` | 바깥 시스템 클라이언트. Loki, Kubernetes 이벤트, GitHub App(INFRA 롤백, SERVICE 코드 읽기), 로컬 데모용 git 저장소(`local_git.py`) |
 | `app/discord/` | Discord REST 클라이언트와 메시지 빌더 |
-| `app/security/` | 도구별 파서(Trivy, gitleaks, kube-bench), S3 수집 진입점(`ingest_s3.py`), security DB 저장, 일일 보고 |
+| `app/security/` | 도구별 파서(Trivy, gitleaks, kube-bench), S3 수집 진입점(`ingest_s3.py`), security 스키마 저장, 일일 보고 |
 | `app/core/` | 에러 지문, Redis Streams 큐, 장애 저장소 |
-| `migrations/incident/`, `migrations/security/` | DB 두 개의 Alembic 마이그레이션 |
+| `app/db.py`, `migrations/incident/`, `migrations/security/` | DB `watchnyang` 의 연결, 스키마별 Alembic 마이그레이션, 계정별 테이블 권한 |
 | `knowledge/` | 런북 원문. 워커가 시작할 때 바뀐 청크만 임베딩한다 |
 | `tests/fixtures/alertmanager-webhook.json` | SPEC `fixtures/`의 사본. 바꿀 때는 SPEC부터 바꾼다 |
 
@@ -109,8 +109,8 @@ flowchart LR
 | `ALERTMANAGER_TOKEN` | api | Alertmanager가 `Authorization: Bearer`로 보내는 값 |
 | `SECURITY_REPORT_TOKEN` | api | kube-bench Job이 보내는 값. 장애 접수 토큰과 나눴다 |
 | `REDIS_URL` | api, worker | 큐와 캐시 |
-| `DATABASE_URL` | 전부 | RDS `incident`. 장애, 런북 벡터, LLM 호출, 조치, LangGraph 체크포인트 |
-| `SECURITY_DATABASE_URL` | api, worker, ingest-s3 | RDS `security`. 스캔 결과, 일일 보고, 가져온 S3 키 |
+| `DATABASE_URL` | 전부 | RDS ops 의 DB `watchnyang`. 스키마 `incident`(장애, 런북 벡터, LLM 호출, 조치), `security`(스캔 결과, 일일 보고, 가져온 S3 키), `langgraph`(체크포인트) |
+| `DB_IAM_AUTH`, `DB_POOL_MAX` | 전부 | `true`면 비밀번호 대신 IAM 토큰으로 접속한다. 프로세스 하나의 최대 연결 수(기본 4) |
 | `OPENAI_API_KEY` | worker | LLM 호출 |
 | `LIGHT_MODEL`, `HEAVY_MODEL` | worker | `openai:<모델>` 형식. 기본값은 쓰기 전에 OpenAI 모델 목록에서 확인한다 |
 | `MODEL_PRICES` | worker | 100만 토큰당 [입력, 출력] USD. 비용 기록과 예산 상한의 근거 |
@@ -137,7 +137,7 @@ flowchart LR
 - 워커가 죽으면 다른 워커가 메시지를 회수하고 체크포인트에서 이어서 처리합니다. 메시지는 한 번만 올라갑니다.
 - 수정안은 SERVICE에 적용하거나 실행하지 않습니다. 코드 읽기 App은 쓰기 권한이 없고, LLM이 준 경로는 받은 소스 디렉터리 밖을 읽지 못합니다.
 - gitleaks와 Trivy가 찾은 비밀값은 저장하지 않습니다. 규칙 ID와 위치만 남깁니다. gitleaks 결과는 모두 CRITICAL입니다.
-- S3의 같은 스캔 객체는 한 번만 넣습니다. 가져온 키를 security DB에 unique로 남깁니다.
+- S3의 같은 스캔 객체는 한 번만 넣습니다. 가져온 키를 security 스키마에 unique로 남깁니다.
 - LLM에 닿지 않아도(NAT, OpenAI, LiteLLM 장애) 장애는 실패로 끝나지 않습니다. openai 클라이언트가 3번까지 다시 보낸 뒤에도 안 되면 분석을 멈추고, 분류 없이 경보 이름과 메시지로 런북을 찾아 `llm_unavailable`(📡)로 보고합니다. 롤백 제안은 배포 이력만 보므로 그대로 나갑니다.
 - Discord와 GitHub 호출은 잠깐 끊기면 몇 초 안에서 다시 보냅니다(`app/core/retry.py`). 같은 메시지가 두 번 올라가면 안 되는 게시와 PR 쓰기는 요청이 닿지 않은 게 확실할 때(연결 실패, 429, 502~504)만 다시 보내고, 읽기와 메시지 고치기는 응답이 끊겨도 다시 보냅니다. 끝내 못 보내도 장애 기록은 DB에 남습니다.
 - 워커 강제 종료, Redis 끊김, GitHub 오류, 동시 승인을 주입해 위 약속을 확인하는 TLA+ 모델과 장애 주입 테스트는 [verify/incident-pipeline/README.md](verify/incident-pipeline/README.md)에 있습니다. 지금 코드에서 깨지는 약속도 거기에 적었습니다.

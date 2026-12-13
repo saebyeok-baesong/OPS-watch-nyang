@@ -1,4 +1,4 @@
-"""incident DB 첫 스키마. 장애, 런북 벡터, LLM 호출, 승인 후 조치.
+"""incident 스키마 첫 스키마. 장애, 런북 벡터, LLM 호출, 승인 후 조치.
 
 Revision ID: 0001
 Revises:
@@ -9,8 +9,8 @@ revision = "0001"
 down_revision = None
 
 SCHEMA = """
-CREATE EXTENSION IF NOT EXISTS vector;
-CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE EXTENSION IF NOT EXISTS vector SCHEMA public;
+CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public;
 
 CREATE TABLE incidents (
   id                text PRIMARY KEY,

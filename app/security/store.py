@@ -1,4 +1,4 @@
-"""보안 결과와 일일 보고(security DB)."""
+"""보안 결과와 일일 보고(security 스키마)."""
 from datetime import date, datetime, timedelta
 
 from psycopg.types.json import Jsonb

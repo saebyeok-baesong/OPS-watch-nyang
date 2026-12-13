@@ -8,11 +8,11 @@ OPS 이미지 하나를 INFRA `gitops/`에서 세 Deployment, 마이그레이션
 
 | 이름 | 명령 | 개수 | 쿠버네티스 권한 | 바깥으로 나가는 연결 |
 | --- | --- | --- | --- | --- |
-| api | 이미지 기본 명령(`uvicorn app.main:app --host 0.0.0.0 --port 8000`) | 1개 이상 | `maemusae` namespace의 `events` get, list | Loki, Kubernetes API, `api.github.com`, Redis, RDS 둘 |
-| worker | `python -m app.worker` | 2개 권장 | 없음(`automountServiceAccountToken: false`) | `api.openai.com`, `discord.com`, `api.github.com`, Redis, RDS 둘 |
-| approvals | `python -m app.approvals` | 1개, `strategy: Recreate` | 없음 | `gateway.discord.gg`(wss), `discord.com`, `api.github.com`, RDS incident |
-| migrate | `python -m app.db` | Argo CD PreSync Job | 없음 | RDS 둘 |
-| ops-security-ingest | `python -m app.security.ingest_s3` | CronJob, `concurrencyPolicy: Forbid` | 없음 | S3, RDS security |
+| api | 이미지 기본 명령(`uvicorn app.main:app --host 0.0.0.0 --port 8000`) | 1개 이상 | `maemusae` namespace의 `events` get, list | Loki, Kubernetes API, `api.github.com`, Redis, RDS ops |
+| worker | `python -m app.worker` | 2개 권장 | 없음(`automountServiceAccountToken: false`) | `api.openai.com`, `discord.com`, `api.github.com`, Redis, RDS ops |
+| approvals | `python -m app.approvals` | 1개, `strategy: Recreate` | 없음 | `gateway.discord.gg`(wss), `discord.com`, `api.github.com`, RDS ops |
+| migrate | `python -m app.db` | Argo CD PreSync Job | 없음 | RDS ops |
+| ops-security-ingest | `python -m app.security.ingest_s3` | CronJob, `concurrencyPolicy: Forbid` | 없음 | S3, RDS ops |
 
 - 세 Deployment에 init container `python -m app.wait --schema`를 붙이면 마이그레이션이 끝난 뒤에 뜹니다.
 - api의 Service는 ClusterIP입니다. Alertmanager가 있는 monitoring namespace와 kube-bench Job에서만 들어오게 NetworkPolicy로 막습니다.
@@ -22,24 +22,37 @@ OPS 이미지 하나를 INFRA `gitops/`에서 세 Deployment, 마이그레이션
 
 ### 보안 스캔 수집 CronJob
 
-GitHub Actions 러너는 클러스터 밖이라 ClusterIP인 api에 닿지 않습니다. 그래서 CI는 Trivy, gitleaks JSON을 S3에 올리고, 이 CronJob이 가져와 security DB에 넣습니다. 계약은 [SPEC contracts/security-scan-upload.md](https://github.com/saebyeok-baesong/SPEC-watch-nyang/blob/main/contracts/security-scan-upload.md)에 있습니다.
+GitHub Actions 러너는 클러스터 밖이라 ClusterIP인 api에 닿지 않습니다. 그래서 CI는 Trivy, gitleaks JSON을 S3에 올리고, 이 CronJob이 가져와 security 스키마에 넣습니다. 계약은 [SPEC contracts/security-scan-upload.md](https://github.com/saebyeok-baesong/SPEC-watch-nyang/blob/main/contracts/security-scan-upload.md)에 있습니다.
 
 | 항목 | 값 |
 | --- | --- |
 | namespace, ServiceAccount | `incident`, `ops-security-ingest` |
 | 일정 | `*/30 * * * *` 권장. 일일 보고(9시 KST)에 전날 결과가 들어가려면 클러스터가 뜬 뒤 9시 전에 한 번은 돌아야 한다 |
-| 환경변수 | `SECURITY_SCAN_BUCKET=maemusae-security-scans-<account_id>`, `AWS_REGION=ap-northeast-2`, `SECURITY_DATABASE_URL`, `INFRA_REPO`(실행 링크의 조직 이름을 여기서 읽는다) |
+| 환경변수 | `SECURITY_SCAN_BUCKET=maemusae-security-scans-<account_id>`, `AWS_REGION=ap-northeast-2`, `DATABASE_URL`, `INFRA_REPO`(실행 링크의 조직 이름을 여기서 읽는다) |
 | AWS 권한 | EKS Pod Identity. 그 버킷에 `s3:ListBucket`, `s3:GetObject`만 |
 
-- 이미 넣은 객체 키는 security DB의 `security_scan_objects`에 남깁니다. 몇 번을 돌려도 같은 객체는 한 번만 들어가고, 두 Job이 겹쳐도 키 unique 제약이 막습니다.
+- 이미 넣은 객체 키는 security 스키마의 `security_scan_objects`에 남깁니다. 몇 번을 돌려도 같은 객체는 한 번만 들어가고, 두 Job이 겹쳐도 키 unique 제약이 막습니다.
 - 키나 JSON 형식이 틀린 객체는 사유와 함께 기록하고 다시 읽지 않습니다. S3 읽기가 실패하면 Job이 실패로 끝나고 다음 실행이 다시 읽습니다.
-- 버킷 lifecycle은 90일입니다. 객체가 지워져도 이미 넣은 결과는 security DB에 남습니다.
+- 버킷 lifecycle은 90일입니다. 객체가 지워져도 이미 넣은 결과는 security 스키마에 남습니다.
 
 ## 데이터베이스와 Redis
 
-- RDS `incident`: OPS의 `DATABASE_URL`. 마이그레이션이 `CREATE EXTENSION vector`, `CREATE EXTENSION pg_trgm`을 합니다. 마이그레이션을 도는 사용자에게 그 권한(`rds_superuser`)이 필요합니다. LangGraph 체크포인트 테이블도 여기에 생깁니다.
-- RDS `security`: OPS의 `SECURITY_DATABASE_URL`.
-- RDS 비밀번호는 RDS가 Secrets Manager에서 회전합니다. External Secrets 템플릿으로 `postgresql://...` 주소를 만들고, 회전 뒤에는 Pod를 다시 띄워야 새 비밀번호를 씁니다.
+RDS ops 의 DB `watchnyang` 하나에 스키마 셋을 둡니다. DB, 스키마, 계정, 확장(`vector`, `pg_trgm`)은 INFRA `terraform/sql/ops-db-roles.sql`이 만들고, 테이블과 테이블 권한은 migrate Job이 만듭니다. 권한표는 `app/db.py`의 `TABLES`입니다.
+
+| 스키마 | 내용 |
+| --- | --- |
+| `incident` | 장애, 조치, 런북 벡터, 장애 보고서, LLM 호출 |
+| `security` | 스캔 결과, 일일 보고, 가져온 S3 키 |
+| `langgraph` | 분석 이어하기용 체크포인트 |
+
+| 워크로드 | DB 계정 | `incident`, `security` | `langgraph` | `DB_POOL_MAX` |
+| --- | --- | --- | --- | --- |
+| api | `ingest_app` | 읽기, 쓰기. 기록 테이블은 넣기만 한다 | 없음 | 8 |
+| worker | `worker_app` | 읽기 | 읽기, 쓰기 | 4 |
+| migrate | `watchnyang_owner` | 소유자 | 소유자 | 쓰지 않는다(연결 하나) |
+
+- `DATABASE_URL=postgresql://<계정>@<RDS ops 주소>:5432/watchnyang`과 `DB_IAM_AUTH=true`를 줍니다. 비밀번호가 없어 비밀이 아닙니다. 토큰은 연결할 때마다 Pod Identity 자격으로 만듭니다.
+- worker와 approvals가 아직 테이블에 직접 쓰는 곳이 있습니다. 이 저장을 api로 옮긴 다음에야 위 표대로 배포할 수 있습니다.
 
 ### Redis
 
@@ -47,8 +60,8 @@ GitHub Actions 러너는 클러스터 밖이라 ClusterIP인 api에 닿지 않�
 
 클러스터를 매일 내리면 Redis 데이터도 함께 사라집니다. 받아들인 결정이고, 뜻은 다음과 같습니다.
 
-- 코어 타임이 끝나면 큐가 비워집니다. 클러스터를 내릴 때 아직 분석하지 않은 장애는 다음 날로 넘어가지 않습니다. 그 장애는 incident DB에 `queued` 또는 `running`으로 남고 메시지는 올라가지 않습니다. 다시 처리하려면 Alertmanager가 다시 보내야 합니다.
-- 실패 메시지 보관 스트림(`incidents:dlq`)도 사라집니다. 실패 사유는 incident DB의 장애 상태(`failed`, `error`)에 남습니다.
+- 코어 타임이 끝나면 큐가 비워집니다. 클러스터를 내릴 때 아직 분석하지 않은 장애는 다음 날로 넘어가지 않습니다. 그 장애는 incident 스키마에 `queued` 또는 `running`으로 남고 메시지는 올라가지 않습니다. 다시 처리하려면 Alertmanager가 다시 보내야 합니다.
+- 실패 메시지 보관 스트림(`incidents:dlq`)도 사라집니다. 실패 사유는 incident 스키마의 장애 상태(`failed`, `error`)에 남습니다.
 - 중복 제거 키(10분), LLM 응답 캐시, 임베딩 캐시, 검색 캐시가 비워집니다. 다음 날 첫 장애는 캐시 없이 돌아 LLM 비용이 조금 더 듭니다.
 - 장애 기록, 조치(롤백) 기록, LangGraph 체크포인트, 보안 결과는 RDS에 있어 남습니다.
 
@@ -65,9 +78,8 @@ Secrets Manager `maemusae/ops`에 넣고 External Secrets로 옮깁니다.
 | `DISCORD_BOT_TOKEN` | worker, approvals |
 | `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY` | 롤백 App. api(배포 이력 읽기), worker(롤백 PR 열기), approvals(merge) |
 | `CODE_APP_ID`, `CODE_APP_INSTALLATION_ID`, `CODE_APP_PRIVATE_KEY` | 코드 읽기 App. worker(SERVICE 소스 읽기) |
-| `DATABASE_URL`, `SECURITY_DATABASE_URL`, `REDIS_URL` | 위 표대로 |
 
-비밀이 아닌 값(`SERVICE_NAME`(api `watchnyang-ops-api`, worker `watchnyang-ops-worker`, approvals `watchnyang-ops-approvals`), `ENVIRONMENT`(`production`, `development`, `local`, `test` 중 하나. 다른 값이면 시작하지 않는다), `OPENAI_BASE_URL`, `LOKI_URL`, `DISCORD_*_CHANNEL_ID`, `DISCORD_APPROVER_ROLE_IDS`, `LIGHT_MODEL`, `HEAVY_MODEL`, `MODEL_PRICES`, `ROLLBACK_APPS`, `SECURITY_SCAN_BUCKET`)은 ConfigMap에 둡니다.
+비밀이 아닌 값(`DATABASE_URL`, `DB_IAM_AUTH`, `DB_POOL_MAX`, `REDIS_URL`, `SERVICE_NAME`(api `watchnyang-ops-api`, worker `watchnyang-ops-worker`, approvals `watchnyang-ops-approvals`), `ENVIRONMENT`(`production`, `development`, `local`, `test` 중 하나. 다른 값이면 시작하지 않는다), `OPENAI_BASE_URL`, `LOKI_URL`, `DISCORD_*_CHANNEL_ID`, `DISCORD_APPROVER_ROLE_IDS`, `LIGHT_MODEL`, `HEAVY_MODEL`, `MODEL_PRICES`, `ROLLBACK_APPS`, `SECURITY_SCAN_BUCKET`)은 ConfigMap에 둡니다.
 
 ## GitHub App 세 개
 

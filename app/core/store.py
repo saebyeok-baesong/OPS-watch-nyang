@@ -1,4 +1,4 @@
-"""장애 기록(incident DB)과 중복 제거 키(Redis)."""
+"""장애 기록(incident 스키마)과 중복 제거 키(Redis)."""
 from dataclasses import dataclass
 from datetime import datetime
 

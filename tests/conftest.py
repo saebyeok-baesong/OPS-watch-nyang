@@ -5,10 +5,12 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import psycopg
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from jsonschema import Draft202012Validator
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -16,12 +18,11 @@ os.chdir(ROOT)
 
 from app.config import Settings  # noqa: E402
 from app.container import Container  # noqa: E402
-from app.db import INCIDENT_TABLES, SECURITY_TABLES, ensure_database, migrate_all, truncate  # noqa: E402
+from app.db import TABLES, connect, migrate_all  # noqa: E402
 from app.llm.fake import demo_responder, fake_model_factory  # noqa: E402
 from tests.fakes import FakeDiscord, FakeGitHub, image, images_yaml  # noqa: E402
 
-INCIDENT_DB = os.environ.get("TEST_DATABASE_URL", "postgresql://ops:ops@localhost:55432/ops_test_incident")
-SECURITY_DB = os.environ.get("TEST_SECURITY_DATABASE_URL", "postgresql://ops:ops@localhost:55432/ops_test_security")
+DATABASE = os.environ.get("TEST_DATABASE_URL", "postgresql://ops:ops@localhost:55432/ops_test")
 TOKEN = {"Authorization": "Bearer am-token"}
 SECURITY_TOKEN = {"Authorization": "Bearer sec-token"}
 INFRA_ROLE = "R-INFRA"
@@ -40,7 +41,7 @@ def format_errors(payload: dict) -> list[str]:
 def settings(**overrides) -> Settings:
     return Settings(
         _env_file=None, alertmanager_token="am-token", security_report_token="sec-token",
-        redis_url="fakeredis://", database_url=INCIDENT_DB, security_database_url=SECURITY_DB,
+        redis_url="fakeredis://", database_url=DATABASE,
         embedding_provider="hash", light_model="fake:light", heavy_model="fake:heavy",
         model_prices={"fake:light": [1.0, 2.0], "fake:heavy": [10.0, 30.0]},
         discord_incident_channel_id="C-INC", discord_security_channel_id="C-SEC", discord_approver_role_ids=[INFRA_ROLE],
@@ -49,10 +50,22 @@ def settings(**overrides) -> Settings:
 
 
 @pytest.fixture(scope="session")
-def databases() -> None:
-    ensure_database(INCIDENT_DB)
-    ensure_database(SECURITY_DB)
-    migrate_all(INCIDENT_DB, SECURITY_DB)
+def database() -> None:
+    name = conninfo_to_dict(DATABASE)["dbname"]
+    with psycopg.connect(make_conninfo(DATABASE, dbname="postgres"), autocommit=True) as conn:
+        if not conn.execute("SELECT 1 FROM pg_database WHERE datname = %s", (name,)).fetchone():
+            conn.execute(f'CREATE DATABASE "{name}"')
+    with psycopg.connect(DATABASE) as conn:
+        conn.execute((ROOT / "deploy/local/init.sql").read_text())
+    migrate_all(settings())
+
+
+def truncate() -> None:
+    """버전 기록을 뺀 모든 테이블을 비운다."""
+    tables = [f"{schema}.{t}" for schema, names in TABLES.items() for t in names
+              if t not in ("alembic_version", "checkpoint_migrations")]
+    with connect(settings()) as conn:
+        conn.execute(f"TRUNCATE {', '.join(tables)} RESTART IDENTITY CASCADE")
 
 
 @pytest.fixture(scope="session")
@@ -78,16 +91,14 @@ def github() -> FakeGitHub:
 
 
 @pytest.fixture
-def container(databases, llm_calls, github, private_key) -> Container:
+def container(database, llm_calls, github, private_key) -> Container:
     c = Container(settings(), model_factory=fake_model_factory(demo_responder, llm_calls))
-    truncate(c.db, INCIDENT_TABLES)
-    truncate(c.security_db, SECURITY_TABLES)
+    truncate()
     c.__dict__.update(discord=FakeDiscord(), infra=github.repo(private_key), loki=None, kube=None)
     yield c
     with c.db.connection() as conn:
         rows = conn.execute("SELECT detail_body FROM inf_incident_history").fetchall()
     c.db.close()
-    c.security_db.close()
     assert [e for r in rows for e in format_errors(r["detail_body"])] == [], "히스토리의 모든 이벤트가 공통 형식이다"
 
 
