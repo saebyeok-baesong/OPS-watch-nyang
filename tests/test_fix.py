@@ -76,13 +76,13 @@ def with_llm(c, llm_calls, patch: str):
             return FixProposal(patch=patch, explanation="빈 목록이면 0을 돌려준다", risk="low")
         return demo_responder(schema, messages)
 
-    c.model_factory = fake_model_factory(responder, llm_calls)
+    c.worker.model_factory = fake_model_factory(responder, llm_calls)
     return c
 
 
 def test_code_bug_gets_a_fix_diff_and_impact_in_the_alert(evidence, webhook, llm_calls, service):  # noqa: F811
     c = with_llm(evidence, llm_calls, FIX_PATCH)
-    c.__dict__["source"] = service[1]
+    c.use(source=service[1])
     [incident_id] = post(c, webhook, 0)["accepted"]
     [final] = drain(c)
 
@@ -94,14 +94,14 @@ def test_code_bug_gets_a_fix_diff_and_impact_in_the_alert(evidence, webhook, llm
     assert "backend/app/api/routes/orders.py` +2 -0" in fields[f"수정안 (SERVICE `{SERVICE_SHA[:7]}`, 위험도 low)"]
     assert fields["영향 범위"].startswith("위험도 low · 바뀐 모듈 app.api.routes.orders · 영향 받는 모듈 2개, 테스트 1개")
     assert "+    if not orders:" in fields["diff"]
-    record = c.store.get(incident_id)
+    record = c.api.store.get(incident_id)
     assert record.status == "fix_proposed" and record.result["impact"]["impacted"]["app.api.routes.reports"] == 1
     assert FIX_PATCH.strip() in final["report"]
 
 
 def test_a_patch_that_is_not_a_diff_is_retried_then_dropped(evidence, webhook, llm_calls, service):  # noqa: F811
     c = with_llm(evidence, llm_calls, "list_orders에 빈 목록 검사를 넣는다")
-    c.__dict__["source"] = service[1]
+    c.use(source=service[1])
     post(c, webhook, 0)
     [final] = drain(c)
 
@@ -115,7 +115,7 @@ def test_without_the_service_source_it_stops_at_root_cause(evidence, webhook, ll
     gh, src = service
     gh.fail = True
     c = with_llm(evidence, llm_calls, FIX_PATCH)
-    c.__dict__["source"] = src
+    c.use(source=src)
     post(c, webhook, 0)
     [final] = drain(c)
     assert final["outcome"] == "analyzed" and "FixProposal" not in [s for _, s in llm_calls]

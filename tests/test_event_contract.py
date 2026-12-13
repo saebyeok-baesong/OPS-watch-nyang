@@ -1,7 +1,7 @@
 """OPS 가 내는 이벤트가 SPEC 공통 이벤트 형식 1.0 을 통과하는지 본다(contracts/common-event-format.md).
 
 스키마가 모든 객체에 required 와 additionalProperties: false 를 걸어, 통과하면 키 구성도 같다.
-다른 테스트가 낸 이벤트는 conftest 의 container fixture 가 끝날 때 같은 방법으로 검사한다.
+다른 테스트가 낸 이벤트는 conftest 의 system fixture 가 끝날 때 같은 방법으로 검사한다.
 """
 import httpx
 import pytest
@@ -42,35 +42,35 @@ def test_incident_events_carry_their_values_in_the_common_shape(evidence, webhoo
     assert closed["infra"]["ai"]["spent_usd_micros"] == round(final["cost"]["usd"] * 1_000_000)
 
 
-def test_failures_use_the_common_shape(container, webhook, monkeypatch):
-    c = container
-    c.__dict__["infra"] = type("Down", (), {"history": lambda *_: (_ for _ in ()).throw(httpx.ConnectError("down"))})()
+def test_failures_use_the_common_shape(system, webhook, monkeypatch):
+    c = system
+    c.use(infra=type("Down", (), {"history": lambda *_: (_ for _ in ()).throw(httpx.ConnectError("down"))})())
     body = {**webhook, "alerts": [webhook["alerts"][0]]}
-    [incident_id] = TestClient(create_app(c), headers=TOKEN).post("/api/v1/alerts/alertmanager", json=body).json()["accepted"]
-    [(msg_id, job)] = list(c.queue.consume("w1", count=1, block_ms=10))
+    [incident_id] = TestClient(create_app(c.api), headers=TOKEN).post("/api/v1/alerts/alertmanager", json=body).json()["accepted"]
+    [(msg_id, job)] = list(c.api.queue.consume("w1", count=1, block_ms=10))
 
     def broken(*_):
         raise RuntimeError("boom")
 
     monkeypatch.setattr("app.worker.run_graph", broken)
-    process_analyze(c, msg_id, job)
-    emit_card(c, incident_id, "C-INC", "")
+    process_analyze(c.worker, msg_id, job)
+    emit_card(c.worker, incident_id, "C-INC", "")
     ev = payloads(c, incident_id)
     assert ev["inf.evidence.lookup_failed"]["error"] == {"code": "INFRA_HISTORY_HTTP"}
     assert ev["inf.incident.failed"]["error"] == {"code": "RUNTIME_ERROR"}
     assert ev["inf.card.post_failed"]["error"] == {"code": "DISCORD_POST"}
 
 
-def test_refused_rollback_uses_the_common_shape(container, github):
-    pr = with_proposal(container, github)
-    record_click(container, "inc1", "U-ALICE", Approval(Status.REJECTED, "다른 파일도 바뀌었다", pr))
-    refused = payloads(container, "inc1")["inf.rollback.refused"]
+def test_refused_rollback_uses_the_common_shape(system, github):
+    pr = with_proposal(system, github)
+    record_click(system.approvals, "inc1", "U-ALICE", Approval(Status.REJECTED, "다른 파일도 바뀌었다", pr))
+    refused = payloads(system, "inc1")["inf.rollback.refused"]
     assert refused["infra"]["action"] == {"type": "rollback", "result": "rejected", "pr": pr.number}
     assert refused["infra"]["reason_code"] == "diff_problem"
 
 
-def test_click_on_unknown_incident_does_not_copy_the_button_value(container, capsys):
-    handle_click(container, "nope", "U-ALICE", [INFRA_ROLE], "C", "M")
+def test_click_on_unknown_incident_does_not_copy_the_button_value(system, capsys):
+    handle_click(system.approvals, "nope", "U-ALICE", [INFRA_ROLE], "C", "M")
     [line] = lines(capsys)
     assert format_errors(line) == []
     assert line["incident_id"] is None and "nope" not in str(line)

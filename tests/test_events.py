@@ -54,10 +54,10 @@ def test_code_bug_incident_leaves_its_timeline(evidence, webhook, github, capsys
 def test_redelivered_message_does_not_repeat_the_timeline(evidence, webhook, github):  # noqa: F811
     c = evidence
     [incident_id] = post(c, webhook, 0)["accepted"]
-    [(msg_id, job)] = list(c.queue.consume("w1", count=1, block_ms=10))
-    process(c, msg_id, job)
+    [(msg_id, job)] = list(c.api.queue.consume("w1", count=1, block_ms=10))
+    process(c.worker, msg_id, job)
     before = len(history(c, incident_id))
-    process(c, msg_id, job)
+    process(c.worker, msg_id, job)
     assert len(history(c, incident_id)) == before
 
 
@@ -79,16 +79,16 @@ def test_resolved_alert_is_on_the_timeline(evidence, webhook):  # noqa: F811
 
     from app.main import create_app
     from tests.conftest import TOKEN
-    TestClient(create_app(c), headers=TOKEN).post("/api/v1/alerts/alertmanager", json=post_body)
+    TestClient(create_app(c.api), headers=TOKEN).post("/api/v1/alerts/alertmanager", json=post_body)
     [row] = [r for r in history(c, incident_id) if r["detail_body"]["event_name"] == "inf.alert.resolved"]
     assert (row["entry_type"], row["filter_group"]) == ("resolved", "alert")
 
 
-def test_clicks_are_recorded_with_a_pseudonym(container, github):
-    with_proposal(container, github)
-    handle_click(container, "inc1", "U-DEV", ["R-FULLSTACK"], "C", "M")
-    handle_click(container, "inc1", "U-ALICE", [INFRA_ROLE], "C", "M")
-    rows = history(container, "inc1")
+def test_clicks_are_recorded_with_a_pseudonym(system, github):
+    with_proposal(system, github)
+    handle_click(system.approvals, "inc1", "U-DEV", ["R-FULLSTACK"], "C", "M")
+    handle_click(system.approvals, "inc1", "U-ALICE", [INFRA_ROLE], "C", "M")
+    rows = history(system, "inc1")
     assert [r["detail_body"]["event_name"] for r in rows] == ["inf.rollback.clicked", "inf.rollback.clicked", "inf.rollback.merged"]
     denied, approved, merged = (r["detail_body"] for r in rows)
     assert denied["infra"]["reason_code"] == "not_allowed" and denied["outcome"] == "failure"
@@ -97,8 +97,8 @@ def test_clicks_are_recorded_with_a_pseudonym(container, github):
     assert "U-DEV" not in json.dumps(denied) and "U-ALICE" not in json.dumps(approved)
 
 
-def test_click_on_unknown_incident_is_only_logged(container, capsys):
-    handle_click(container, "nope", "U-ALICE", [INFRA_ROLE], "C", "M")
+def test_click_on_unknown_incident_is_only_logged(system, capsys):
+    handle_click(system.approvals, "nope", "U-ALICE", [INFRA_ROLE], "C", "M")
     [line] = lines(capsys)
     assert line["event_name"] == "inf.rollback.clicked" and line["infra"]["reason_code"] == "unknown_incident"
     assert line["incident_id"] is None

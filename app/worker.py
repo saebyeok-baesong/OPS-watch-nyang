@@ -16,7 +16,7 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import RedisError
 
 from app import rollback
-from app.container import Container
+from app.container import WorkerContainer
 from app.core.queue import IncidentQueue
 from app.discord import cards
 from app.events import Event, error_code, usd_micros
@@ -28,7 +28,7 @@ log = logging.getLogger("worker")
 KNOWLEDGE_DIR = "knowledge"
 
 
-def run_graph(c: Container, job: AnalyzeJob) -> tuple[dict, list[str]]:
+def run_graph(c: WorkerContainer, job: AnalyzeJob) -> tuple[dict, list[str]]:
     """체크포인트가 있으면 남은 단계부터 잇는다. 두 번째 값은 이어서 시작한 단계(새로 시작하면 빈 목록)."""
     config = {"configurable": {"thread_id": job.incident_id}, "recursion_limit": RECURSION_LIMIT}
     snapshot = c.graph.get_state(config)
@@ -51,7 +51,7 @@ def target_of(job: AnalyzeJob) -> dict:
     return {"namespace": inc.namespace, "app": inc.app}
 
 
-def emit_ai_steps(c: Container, job: AnalyzeJob, final: dict) -> None:
+def emit_ai_steps(c: WorkerContainer, job: AnalyzeJob, final: dict) -> None:
     """LLM 호출 기록마다 AI 단계 이벤트 하나. 호출 ID 가 키라 다시 처리해도 행이 늘지 않는다."""
     target = target_of(job)
     for call in c.cost.calls(job.incident_id):
@@ -74,7 +74,7 @@ def emit_ai_steps(c: Container, job: AnalyzeJob, final: dict) -> None:
                             ai={"spent_usd_micros": usd_micros(final.get("cost", {}).get("usd"))}))
 
 
-def emit_card(c: Container, incident_id: str, channel: str, message_id: str) -> None:
+def emit_card(c: WorkerContainer, incident_id: str, channel: str, message_id: str) -> None:
     if message_id:
         c.events.emit(Event("inf.card.posted", incident_id, key="card"))
     elif c.discord.enabled:
@@ -83,7 +83,7 @@ def emit_card(c: Container, incident_id: str, channel: str, message_id: str) -> 
 
 
 
-def plan_rollback(c: Container, job: AnalyzeJob, previous: dict) -> tuple[rollback.RollbackPR | None, str | None]:
+def plan_rollback(c: WorkerContainer, job: AnalyzeJob, previous: dict) -> tuple[rollback.RollbackPR | None, str | None]:
     """(열린 PR, 메시지에 남길 사유). PR 열기는 같은 branch 이름이라 다시 불러도 PR은 하나다."""
     s = c.settings
     plan = rollback.propose(job.incident, s.rollback_apps, timedelta(minutes=s.rollback_window_min))
@@ -104,7 +104,12 @@ def plan_rollback(c: Container, job: AnalyzeJob, previous: dict) -> tuple[rollba
         return None, f"롤백 PR을 열지 못했다: {type(e).__name__}"
 
 
-def process_analyze(c: Container, msg_id: str, job: AnalyzeJob) -> dict:
+def process_analyze(c: WorkerContainer, msg_id: str, job: AnalyzeJob) -> dict:
+    if c.store.display_id(job.incident_id) is None:
+        # 접수가 되돌려졌다. 응답을 받지 못했을 뿐 작업은 큐에 들어간 경우다. 경보는 다시 온다
+        log.warning("장애 %s 의 기록이 없어 작업을 버린다", job.incident_id)
+        c.queue.ack(msg_id)
+        return {}
     channel = c.settings.discord_incident_channel_id
     c.store.set_status(job.incident_id, "running")
     try:
@@ -151,7 +156,7 @@ def process_analyze(c: Container, msg_id: str, job: AnalyzeJob) -> dict:
     return {**final, "rollback_pr": pr, "rollback_note": note}
 
 
-def process_resolved(c: Container, msg_id: str, job: ResolvedJob) -> str | None:
+def process_resolved(c: WorkerContainer, msg_id: str, job: ResolvedJob) -> str | None:
     """메시지에 해소 확인을 단다. 승인된 롤백이 있었으면 조치부터 해소까지 걸린 시간을 같이 남긴다."""
     record = c.store.get(job.incident_id)
     text = None
@@ -170,7 +175,7 @@ def process_resolved(c: Container, msg_id: str, job: ResolvedJob) -> str | None:
     return text
 
 
-def process(c: Container, msg_id: str, job: QueueJob):
+def process(c: WorkerContainer, msg_id: str, job: QueueJob):
     match job:
         case AnalyzeJob():
             return process_analyze(c, msg_id, job)
@@ -202,7 +207,7 @@ def holding(queue: IncidentQueue, consumer: str, msg_id: str, claim_idle_ms: int
 
 def run_forever() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
-    c = Container()
+    c = WorkerContainer()
     consumer = f"{socket.gethostname()}-{os.getpid()}"
     idle_ms = c.settings.queue_claim_idle_ms
     running = True

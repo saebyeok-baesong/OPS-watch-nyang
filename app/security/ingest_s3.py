@@ -79,10 +79,10 @@ def ingest(store: SecurityStore, s3, bucket: str, github_owner: str) -> IngestRe
 def main() -> None:
     import boto3
 
-    from app.container import Container
+    from app.container import ApiContainer
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
-    c = Container()
+    c = ApiContainer()
     s = c.settings
     if not s.security_scan_bucket:
         raise SystemExit("SECURITY_SCAN_BUCKET이 없어 수집하지 않는다")

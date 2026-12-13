@@ -8,10 +8,12 @@ inf_document 테이블의 (doc_id, chunk_hash) 행이 매니페스트 역할을 
 - 임베딩 모델이 바뀌면: 다른 모델로 만든 행은 없는 것으로 보고 다시 임베딩한다
 """
 import hashlib
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from psycopg_pool import ConnectionPool
+from pydantic import AwareDatetime, BaseModel
 from redis import Redis
 
 from app.rag.chunker import chunk_text
@@ -61,13 +63,48 @@ def to_pgvector(vec: list[float]) -> str:
     return "[" + ",".join(f"{x:.7g}" for x in vec) + "]"
 
 
+class Chunk(BaseModel):
+    hash: str
+    content: str
+    embedding: list[float]
+
+
+class DocumentChange(BaseModel):
+    """문서 하나에서 바뀐 것. 남는 청크는 메타데이터만 맞춘다."""
+
+    doc_id: str
+    service: str
+    category: str
+    doc_type: str
+    updated_at: AwareDatetime
+    embed_model: str
+    delete: list[str]
+    add: list[Chunk]
+
+
+def apply_change(pool: ConnectionPool, change: DocumentChange) -> None:
+    """통합 API 가 부른다. 다시 불러도, worker 둘이 같은 문서를 보내도 결과가 같다."""
+    doc = change.model_dump(exclude={"delete", "add"})
+    with pool.connection() as conn, conn.transaction(), conn.cursor() as cur:
+        cur.execute("DELETE FROM inf_document WHERE doc_id = %s AND chunk_hash = ANY(%s)", (change.doc_id, change.delete))
+        cur.execute("""UPDATE inf_document SET service = %(service)s, category = %(category)s, doc_type = %(doc_type)s,
+                         updated_at = %(updated_at)s WHERE doc_id = %(doc_id)s""", doc)
+        cur.executemany(
+            """INSERT INTO inf_document (doc_id, chunk_hash, content, service, category, doc_type, updated_at, embed_model, embedding)
+               VALUES (%(doc_id)s, %(hash)s, %(content)s, %(service)s, %(category)s, %(doc_type)s, %(updated_at)s, %(embed_model)s,
+                       %(vector)s::vector)
+               ON CONFLICT (doc_id, chunk_hash) DO NOTHING""",
+            [{**doc, "hash": c.hash, "content": c.content, "vector": to_pgvector(c.embedding)} for c in change.add])
+
+
 class IncrementalIngestor:
-    def __init__(self, db: ConnectionPool, embedder: CachedEmbedder, redis: Redis):
+    def __init__(self, db: ConnectionPool, embedder: CachedEmbedder, redis: Redis, save: Callable[[DocumentChange], None]):
         if embedder.dim != EMBEDDING_DIM:
             raise ValueError(f"임베딩 차원 {embedder.dim}이 inf_document.embedding({EMBEDDING_DIM})과 다르다. 마이그레이션이 필요하다")
         self.db = db
         self.embedder = embedder
         self.redis = redis
+        self.save = save
 
     def ingest(self, docs: list[Document]) -> IngestReport:
         report = IngestReport()
@@ -91,24 +128,10 @@ class IncrementalIngestor:
                 to_keep = [h for h in chunk_map if h in current]
                 to_delete = {r["chunk_hash"] for r in rows} - set(to_keep)
 
-                if to_delete:
-                    conn.execute("DELETE FROM inf_document WHERE doc_id = %s AND chunk_hash = ANY(%s)", (doc.doc_id, list(to_delete)))
-                if to_keep:
-                    conn.execute(
-                        """UPDATE inf_document SET service = %(service)s, category = %(category)s, doc_type = %(doc_type)s,
-                             updated_at = %(updated_at)s WHERE doc_id = %(doc_id)s""",
-                        {**meta, "doc_id": doc.doc_id},
-                    )
-                if to_embed:
-                    vectors = self.embedder.embed([chunk_map[h] for h in to_embed])
-                    with conn.cursor() as cur:
-                        cur.executemany(
-                            """INSERT INTO inf_document (doc_id, chunk_hash, content, service, category, doc_type, updated_at,
-                                 embed_model, embedding)
-                               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::vector)""",
-                            [(doc.doc_id, h, chunk_map[h], meta["service"], meta["category"], meta["doc_type"],
-                              meta["updated_at"], model, to_pgvector(v)) for h, v in zip(to_embed, vectors)],
-                        )
+                vectors = self.embedder.embed([chunk_map[h] for h in to_embed]) if to_embed else []
+                self.save(DocumentChange(
+                    doc_id=doc.doc_id, **meta, embed_model=model, delete=sorted(to_delete),
+                    add=[Chunk(hash=h, content=chunk_map[h], embedding=v) for h, v in zip(to_embed, vectors)]))
                 # 이 모델로 다시 만든 청크는 삭제 수에서 뺀다(행은 지웠다가 새로 넣었다)
                 deleted = len(to_delete - set(to_embed))
                 report.embedded_chunks += len(to_embed)
@@ -120,8 +143,3 @@ class IncrementalIngestor:
             # 지식베이스가 바뀌면 검색 캐시 버전을 올려 이전 검색 결과 캐시를 무효화한다
             self.redis.incr("rag:version")
         return report
-
-    def delete_document(self, doc_id: str) -> None:
-        with self.db.connection() as conn:
-            conn.execute("DELETE FROM inf_document WHERE doc_id = %s", (doc_id,))
-        self.redis.incr("rag:version")

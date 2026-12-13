@@ -21,9 +21,9 @@ WORKER, API = ({"namespace": "watchnyang", "container": name} for name in ("work
 
 
 @pytest.fixture
-def event(container):
-    container.store.create("inc1", "fp", incident())
-    display_id = container.store.display_id("inc1")
+def event(system):
+    system.api.store.create("inc1", "fp", incident())
+    display_id = system.api.store.display_id("inc1")
 
     def make(**overrides) -> dict:
         return {**copy.deepcopy(SAMPLE), "event_id": str(uuid.uuid4()), "service": "watchnyang-ops-worker",
@@ -32,13 +32,20 @@ def event(container):
 
 
 @pytest.fixture
-def post(container):
-    client = TestClient(create_app(container))
+def post(system):
+    client = TestClient(create_app(system.api))
 
     def _post(*events, origin=None, headers=WORKER_TOKEN):
-        items = [{"event": e, **({"origin": origin} if origin else {})} for e in events]
+        """origin 이 함수면 이벤트마다 다르게 붙인다."""
+        origin_of = origin if callable(origin) else lambda _ev: origin
+        items = [{"event": e, **({"origin": origin_of(e)} if origin else {})} for e in events]
         return client.post("/api/v1/events", content=json.dumps({"events": items}), headers={**headers, "Content-Type": "application/json"})
     return _post
+
+
+def container_of(event: dict) -> dict:
+    """그 로그 줄에 Alloy 가 붙이는 라벨."""
+    return {"namespace": "watchnyang", "container": event["service"].removeprefix("watchnyang-ops-")}
 
 
 def history(c) -> list[dict]:
@@ -52,17 +59,17 @@ def reasons(resp) -> list[tuple[int, str]]:
     return [(r["index"], r["reason"]) for r in resp.json()["detail"]["rejected"]]
 
 
-def test_same_event_is_stored_once(post, event, container):
+def test_same_event_is_stored_once(post, event, system):
     a, b = event(), event()
     assert post(a).json()["stored"] == 1
     assert post(a, b, b).json()["stored"] == 1
-    assert [r["detail_body"] for r in history(container)] == [a, b]
+    assert [r["detail_body"] for r in history(system)] == [a, b]
 
 
-def test_one_bad_event_stores_nothing_and_names_it(post, event, container):
+def test_one_bad_event_stores_nothing_and_names_it(post, event, system):
     assert reasons(post(event(), event(level="LOUD"), event())) == [(1, "level: enum")]
-    assert history(container) == []
-    assert 'ingest_rejected_total{reason="level: enum",service="watchnyang-ops-worker"} 1.0' in container.metrics.render().decode()
+    assert history(system) == []
+    assert 'ingest_rejected_total{reason="level: enum",service="watchnyang-ops-worker"} 1.0' in system.api.metrics.render().decode()
 
 
 def test_rejection_does_not_repeat_the_value(post, event):
@@ -99,20 +106,20 @@ def test_only_the_worker_relays_and_the_container_label_decides_the_service(post
 
 
 @pytest.mark.parametrize("headers", [{}, TOKEN, SECURITY_TOKEN])
-def test_other_tokens_cannot_send_events(post, event, container, headers):
+def test_other_tokens_cannot_send_events(post, event, system, headers):
     assert post(event(), headers=headers).status_code == 401
-    assert history(container) == []
+    assert history(system) == []
 
 
-def test_events_without_a_known_incident_are_accepted_but_not_stored(post, event, container):
+def test_events_without_a_known_incident_are_accepted_but_not_stored(post, event, system):
     resp = post(event(incident_id=None), event(incident_id="INF-20200101-99"))
-    assert (resp.status_code, resp.json()["stored"], history(container)) == (200, 0, [])
+    assert (resp.status_code, resp.json()["stored"], history(system)) == (200, 0, [])
 
 
-def test_a_call_id_that_does_not_exist_does_not_block_the_batch(post, event, container):
+def test_a_call_id_that_does_not_exist_does_not_block_the_batch(post, event, system):
     ev = event()
     ev["infra"]["ai"]["llm_call_id"] = 10**30
-    assert post(ev).json()["stored"] == 1 and history(container)[0]["llm_call_id"] is None
+    assert post(ev).json()["stored"] == 1 and history(system)[0]["llm_call_id"] is None
 
 
 def test_batch_limit(post, event):
@@ -129,7 +136,7 @@ def test_relaying_the_logged_lines_rebuilds_the_same_timeline(evidence, webhook,
     assert len(direct) == 9
     with c.db.connection() as conn:
         conn.execute("DELETE FROM inf_incident_history")
-    assert post(*lines(capsys), origin=API).json()["stored"] == 9
+    assert post(*lines(capsys), origin=container_of).json()["stored"] == 9
     assert history(c) == direct
 
 
@@ -137,7 +144,7 @@ def test_a_failing_store_does_not_stop_the_work(evidence, webhook, monkeypatch, 
     def down(_rows):
         raise RuntimeError("db down")
 
-    monkeypatch.setattr(evidence.event_store, "save", down)
+    monkeypatch.setattr(evidence.api.event_store, "save", down)
     post_alert(evidence, webhook, 0)
     [final] = drain(evidence)
     assert final["outcome"] == "analyzed" and history(evidence) == [] and len(lines(capsys)) == 9
@@ -152,5 +159,4 @@ def test_matches_the_spec_contract(post):
         assert reason != "service: origin", path.name
     for path in (spec / "fixtures/events/valid").glob("infra-*.json"):
         ev = json.loads(path.read_text())
-        origin = {"namespace": "watchnyang", "container": ev["service"].removeprefix("watchnyang-ops-")}
-        assert post(ev, origin=origin).status_code == 200, path.name
+        assert post(ev, origin=container_of).status_code == 200, path.name

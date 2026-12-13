@@ -54,9 +54,9 @@ def repo(tmp_path):
 
 
 @pytest.fixture
-def local(container, repo):
-    container.__dict__["infra"] = repo[0]
-    return container
+def local(system, repo):
+    system.use(infra=repo[0])
+    return system
 
 
 def main_images(infra) -> dict[str, str]:
@@ -65,9 +65,9 @@ def main_images(infra) -> dict[str, str]:
 
 def with_proposal(c, incident_id="inc1"):
     inc = incident()
-    c.store.create(incident_id, "fp", inc)
+    c.api.store.create(incident_id, "fp", inc)
     pr = rollback.open_pr(c.infra, incident_id, inc, PLAN)
-    c.store.set_status(incident_id, "analyzed", rollback_pr=pr.model_dump(mode="json"))
+    c.api.store.set_status(incident_id, "analyzed", None, {"rollback_pr": pr.model_dump(mode="json")})
     return pr
 
 
@@ -91,8 +91,8 @@ def test_rollback_pr_is_a_branch_and_opening_it_again_is_a_no_op(local):
 
 def test_approval_merges_once_and_the_next_incident_is_not_rolled_back_again(local):
     with_proposal(local)
-    first = approve(local.store, local.infra, "inc1", "U-ALICE", [INFRA_ROLE], [INFRA_ROLE])
-    second = approve(local.store, local.infra, "inc1", "U-BOB", [INFRA_ROLE], [INFRA_ROLE])
+    first = approve(local.approvals.store, local.infra, "inc1", "U-ALICE", [INFRA_ROLE], [INFRA_ROLE])
+    second = approve(local.approvals.store, local.infra, "inc1", "U-BOB", [INFRA_ROLE], [INFRA_ROLE])
 
     assert first.status == Status.MERGED and second.status == Status.ALREADY
     assert main_images(local.infra) == {"web": image("web", "w1"), "api": image("api", "a1")}
@@ -105,7 +105,7 @@ def test_merge_keeps_other_apps_changed_on_main_after_the_proposal(local, repo):
     with_proposal(local)
     push_images(repo[1], images_yaml(web=image("web", "w2"), api=image("api", "a2")), "deploy(web): w2")
 
-    assert approve(local.store, local.infra, "inc1", "U", [INFRA_ROLE], [INFRA_ROLE]).status == Status.MERGED
+    assert approve(local.approvals.store, local.infra, "inc1", "U", [INFRA_ROLE], [INFRA_ROLE]).status == Status.MERGED
     assert main_images(local.infra) == {"web": image("web", "w2"), "api": image("api", "a1")}
 
 
@@ -113,7 +113,7 @@ def test_approval_refuses_when_the_image_moved_after_the_proposal(local, repo):
     with_proposal(local)
     push_images(repo[1], images_yaml(web=image("web", "w1"), api=image("api", "a3")), "deploy(api): a3")
 
-    result = approve(local.store, local.infra, "inc1", "U", [INFRA_ROLE], [INFRA_ROLE])
+    result = approve(local.approvals.store, local.infra, "inc1", "U", [INFRA_ROLE], [INFRA_ROLE])
     assert result.status == Status.STALE and "바뀌었다" in result.detail
     assert main_images(local.infra)["api"] == image("api", "a3")
 
@@ -122,7 +122,7 @@ def test_approval_refuses_when_someone_pushed_to_the_pr_branch(local, repo):
     with_proposal(local)
     push_images(repo[1], local.infra._file("ops/rollback-inc1-api") + "# 손으로 고침\n", "fix", branch="ops/rollback-inc1-api")
 
-    result = approve(local.store, local.infra, "inc1", "U", [INFRA_ROLE], [INFRA_ROLE])
+    result = approve(local.approvals.store, local.infra, "inc1", "U", [INFRA_ROLE], [INFRA_ROLE])
     assert result.status == Status.STALE and "#1" in result.detail
     assert main_images(local.infra)["api"] == image("api", "a2")
 
@@ -132,7 +132,7 @@ def test_pr_touching_another_file_is_rejected(local, repo):
                 branch="ops/rollback-inc1-api", extra={"gitops/security/networkpolicy.yaml": "kind: NetworkPolicy\n"})
     with_proposal(local)
 
-    result = approve(local.store, local.infra, "inc1", "U", [INFRA_ROLE], [INFRA_ROLE])
+    result = approve(local.approvals.store, local.infra, "inc1", "U", [INFRA_ROLE], [INFRA_ROLE])
     assert result.status == Status.REJECTED and "gitops/security/networkpolicy.yaml" in result.detail
     assert main_images(local.infra)["api"] == image("api", "a2")
 
@@ -141,27 +141,27 @@ def test_cli_approval_works_without_discord_and_is_recorded_with_the_operator(lo
     from app.approvals import approve_from_cli
 
     with_proposal(local)
-    local.store.set_card("inc1", "C-INC", "m1")
-    result = approve_from_cli(local, "inc1", "infra-lead")
+    local.api.store.set_card("inc1", "C-INC", "m1")
+    result = approve_from_cli(local.approvals, "inc1", "infra-lead")
 
     assert result.status == Status.MERGED and main_images(local.infra)["api"] == image("api", "a1")
-    assert local.store.actions("inc1")[0]["approver"] == "cli:infra-lead"
+    assert local.api.store.actions("inc1")[0]["approver"] == "cli:infra-lead"
     [(channel, msg, reply_to)] = local.discord.posts
     assert (channel, reply_to) == ("C-INC", "m1") and "`cli:infra-lead`" in msg["content"]
-    assert approve_from_cli(local, "inc1", "someone").status == Status.ALREADY
+    assert approve_from_cli(local.approvals, "inc1", "someone").status == Status.ALREADY
 
 
 def test_cli_approval_is_off_unless_enabled(local, monkeypatch):
     from app import approvals
 
     with_proposal(local)
-    monkeypatch.setattr(approvals, "Container", lambda: local)
+    monkeypatch.setattr(approvals, "ApprovalsContainer", lambda: local.approvals)
     monkeypatch.setattr("sys.argv", ["app.approvals", "approve", "inc1", "--by", "someone"])
     with pytest.raises(SystemExit, match="CLI_APPROVAL_ENABLED"):
         approvals.main()
-    assert local.store.actions("inc1") == []
+    assert local.api.store.actions("inc1") == []
 
     local.settings.cli_approval_enabled = True
     with pytest.raises(SystemExit) as done:
         approvals.main()
-    assert done.value.code == 0 and local.store.actions("inc1")[0]["status"] == "merged"
+    assert done.value.code == 0 and local.api.store.actions("inc1")[0]["status"] == "merged"

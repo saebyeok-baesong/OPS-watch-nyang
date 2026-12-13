@@ -36,10 +36,10 @@ def test_rollback_is_proposed_only_right_after_a_deploy(inc, expected):
     assert propose(inc, ["web", "api"], WINDOW) == expected
 
 
-def test_rollback_pr_changes_only_the_app_line_and_is_idempotent(container, github):
+def test_rollback_pr_changes_only_the_app_line_and_is_idempotent(system, github):
     before = parse_images(github.main_images_text())
-    pr = rollback.open_pr(container.infra, "inc1", incident(), PLAN)
-    again = rollback.open_pr(container.infra, "inc1", incident(), PLAN)
+    pr = rollback.open_pr(system.infra, "inc1", incident(), PLAN)
+    again = rollback.open_pr(system.infra, "inc1", incident(), PLAN)
 
     assert pr == again and len(github.pulls) == 1
     assert pr.url.endswith("/INFRA-watch-nyang/pull/1")
@@ -52,67 +52,67 @@ def test_rollback_pr_changes_only_the_app_line_and_is_idempotent(container, gith
 
 def with_proposal(c, github, incident_id="inc1"):
     inc = incident()
-    c.store.create(incident_id, "fp", inc)
+    c.api.store.create(incident_id, "fp", inc)
     pr = rollback.open_pr(c.infra, incident_id, inc, PLAN)
-    c.store.set_status(incident_id, "analyzed", rollback_pr=pr.model_dump(mode="json"))
+    c.api.store.set_status(incident_id, "analyzed", None, {"rollback_pr": pr.model_dump(mode="json")})
     return pr
 
 
-def test_approval_merges_once_and_records_the_action(container, github):
-    with_proposal(container, github)
-    first = approve(container.store, container.infra, "inc1", "U-ALICE", [INFRA_ROLE], [INFRA_ROLE])
-    second = approve(container.store, container.infra, "inc1", "U-BOB", [INFRA_ROLE], [INFRA_ROLE])
+def test_approval_merges_once_and_records_the_action(system, github):
+    with_proposal(system, github)
+    first = approve(system.approvals.store, system.infra, "inc1", "U-ALICE", [INFRA_ROLE], [INFRA_ROLE])
+    second = approve(system.approvals.store, system.infra, "inc1", "U-BOB", [INFRA_ROLE], [INFRA_ROLE])
 
     assert first.status == Status.MERGED and second.status == Status.ALREADY
     assert parse_images(github.main_images_text())["api"] == image("api", "a1")
     assert "[ops-rollback]" in github.branches["main"][0].message
-    [action] = container.store.actions("inc1")
+    [action] = system.api.store.actions("inc1")
     assert (action["action"], action["target"], action["approver"], action["status"]) == ("rollback", "api", "U-ALICE", "merged")
     assert [m for m, p in github.calls if p.endswith("/merge")] == ["PUT"], "merge는 한 번"
 
 
-def test_after_the_bot_rollback_the_next_incident_is_not_rolled_back_again(container, github):
-    with_proposal(container, github)
-    approve(container.store, container.infra, "inc1", "U-ALICE", [INFRA_ROLE], [INFRA_ROLE])
+def test_after_the_bot_rollback_the_next_incident_is_not_rolled_back_again(system, github):
+    with_proposal(system, github)
+    approve(system.approvals.store, system.infra, "inc1", "U-ALICE", [INFRA_ROLE], [INFRA_ROLE])
     from app.deploys import deploy_from_history
 
-    d = deploy_from_history("api", container.infra.history(20))
+    d = deploy_from_history("api", system.infra.history(20))
     assert d.by_rollback and d.previous == image("api", "a2")
     later = incident().model_copy(update={"deploy": d, "occurred_at": datetime.now(timezone.utc)})
     assert propose(later, ["api"], WINDOW) is None, "방금 되돌린 나쁜 이미지로 다시 롤백하지 않는다"
 
 
-def test_non_infra_member_cannot_approve(container, github):
-    with_proposal(container, github)
-    assert approve(container.store, container.infra, "inc1", "U-DEV", ["R-FULLSTACK"], [INFRA_ROLE]).status == Status.NOT_ALLOWED
-    assert approve(container.store, container.infra, "inc1", "U-ANY", [INFRA_ROLE], []).status == Status.NOT_ALLOWED, \
+def test_non_infra_member_cannot_approve(system, github):
+    with_proposal(system, github)
+    assert approve(system.approvals.store, system.infra, "inc1", "U-DEV", ["R-FULLSTACK"], [INFRA_ROLE]).status == Status.NOT_ALLOWED
+    assert approve(system.approvals.store, system.infra, "inc1", "U-ANY", [INFRA_ROLE], []).status == Status.NOT_ALLOWED, \
         "승인 역할을 설정하지 않으면 아무도 승인하지 못한다"
-    assert container.store.actions("inc1") == []
+    assert system.api.store.actions("inc1") == []
 
 
-def test_approval_refuses_when_the_image_moved_after_the_proposal(container, github):
-    with_proposal(container, github)
+def test_approval_refuses_when_the_image_moved_after_the_proposal(system, github):
+    with_proposal(system, github)
     from tests.fakes import images_yaml
 
     github.commit("main", images_yaml(web=image("web", "w1"), api=image("api", "a3")), "deploy(api): a3", datetime.now(timezone.utc))
-    result = approve(container.store, container.infra, "inc1", "U-ALICE", [INFRA_ROLE], [INFRA_ROLE])
+    result = approve(system.approvals.store, system.infra, "inc1", "U-ALICE", [INFRA_ROLE], [INFRA_ROLE])
     assert result.status == Status.STALE and "바뀌었다" in result.detail
     assert parse_images(github.main_images_text())["api"] == image("api", "a3")
-    assert container.store.actions("inc1")[0]["status"] == "stale"
+    assert system.api.store.actions("inc1")[0]["status"] == "stale"
 
 
-def test_approval_refuses_when_someone_pushed_to_the_pr(container, github):
-    pr = with_proposal(container, github)
+def test_approval_refuses_when_someone_pushed_to_the_pr(system, github):
+    pr = with_proposal(system, github)
     head = github.branches["ops/rollback-inc1-api"][0]
     github.commit("ops/rollback-inc1-api", head.text + "# 손으로 고침\n", "fix", datetime.now(timezone.utc))
-    result = approve(container.store, container.infra, "inc1", "U-ALICE", [INFRA_ROLE], [INFRA_ROLE])
+    result = approve(system.approvals.store, system.infra, "inc1", "U-ALICE", [INFRA_ROLE], [INFRA_ROLE])
     assert result.status == Status.STALE and f"#{pr.number}" in result.detail
 
 
-def test_incident_without_proposal(container):
-    container.store.create("inc2", "fp", incident())
-    assert approve(container.store, container.infra, "inc2", "U", [INFRA_ROLE], [INFRA_ROLE]).status == Status.NO_PROPOSAL
-    assert approve(container.store, container.infra, "nope", "U", [INFRA_ROLE], [INFRA_ROLE]).status == Status.UNKNOWN
+def test_incident_without_proposal(system):
+    system.api.store.create("inc2", "fp", incident())
+    assert approve(system.approvals.store, system.infra, "inc2", "U", [INFRA_ROLE], [INFRA_ROLE]).status == Status.NO_PROPOSAL
+    assert approve(system.approvals.store, system.infra, "nope", "U", [INFRA_ROLE], [INFRA_ROLE]).status == Status.UNKNOWN
 
 
 def test_any_of_the_configured_team_roles_can_approve(monkeypatch):
@@ -126,9 +126,9 @@ def test_any_of_the_configured_team_roles_can_approve(monkeypatch):
 
 
 @pytest.mark.parametrize("member_roles", [["R-FULLSTACK"], ["R-OTHER", "R-SECURITY"]])
-def test_member_with_any_approver_role_merges(container, github, member_roles):
-    with_proposal(container, github)
-    result = approve(container.store, container.infra, "inc1", "U", member_roles, ["R-FULLSTACK", "R-INFRA", "R-SECURITY"])
+def test_member_with_any_approver_role_merges(system, github, member_roles):
+    with_proposal(system, github)
+    result = approve(system.approvals.store, system.infra, "inc1", "U", member_roles, ["R-FULLSTACK", "R-INFRA", "R-SECURITY"])
     assert result.status == Status.MERGED
 
 
@@ -138,22 +138,22 @@ def leftover_branch(github, text: str) -> None:
     github.commit("ops/rollback-inc1-api", text, "rollback", datetime.now(timezone.utc))
 
 
-def test_pr_touching_another_file_is_not_merged(container, github):
-    with_proposal(container, github)
+def test_pr_touching_another_file_is_not_merged(system, github):
+    with_proposal(system, github)
     github.extra_files["ops/rollback-inc1-api"] = [("gitops/security/networkpolicy.yaml", "modified")]
-    result = approve(container.store, container.infra, "inc1", "U-ALICE", [INFRA_ROLE], [INFRA_ROLE])
+    result = approve(system.approvals.store, system.infra, "inc1", "U-ALICE", [INFRA_ROLE], [INFRA_ROLE])
     assert result.status == Status.REJECTED and "gitops/security/networkpolicy.yaml" in result.detail
     assert parse_images(github.main_images_text())["api"] == image("api", "a2")
     assert not [p for _, p in github.calls if p.endswith("/merge")]
-    assert container.store.actions("inc1")[0]["status"] == "rejected"
+    assert system.api.store.actions("inc1")[0]["status"] == "rejected"
 
 
-def test_pr_changing_two_lines_is_not_merged(container, github):
+def test_pr_changing_two_lines_is_not_merged(system, github):
     from tests.fakes import images_yaml
 
     leftover_branch(github, images_yaml(web=image("web", "evil"), api=image("api", "a1")))
-    with_proposal(container, github)
-    result = approve(container.store, container.infra, "inc1", "U-ALICE", [INFRA_ROLE], [INFRA_ROLE])
+    with_proposal(system, github)
+    result = approve(system.approvals.store, system.infra, "inc1", "U-ALICE", [INFRA_ROLE], [INFRA_ROLE])
     assert result.status == Status.REJECTED and "한 줄이 아니다" in result.detail
     assert parse_images(github.main_images_text())["web"] == image("web", "w1")
 
@@ -174,9 +174,9 @@ def test_diff_must_be_exactly_the_planned_line():
     assert rollback.diff_problem(PLAN, "main", renamed, "main", "gitops/apps/images.yaml")
 
 
-def test_pr_not_targeting_main_is_not_merged(container, github):
-    with_proposal(container, github)
+def test_pr_not_targeting_main_is_not_merged(system, github):
+    with_proposal(system, github)
     github.pulls[0]["base"] = "release"
     github.branches["release"] = list(github.branches["main"])
-    result = approve(container.store, container.infra, "inc1", "U-ALICE", [INFRA_ROLE], [INFRA_ROLE])
+    result = approve(system.approvals.store, system.infra, "inc1", "U-ALICE", [INFRA_ROLE], [INFRA_ROLE])
     assert result.status == Status.REJECTED and "release" in result.detail

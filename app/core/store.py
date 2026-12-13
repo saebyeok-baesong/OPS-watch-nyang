@@ -1,18 +1,21 @@
 """장애 기록(incident 스키마)."""
-from dataclasses import dataclass
 from datetime import datetime
+from uuid import UUID
 
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
+from pydantic import BaseModel
 
 from app.incident import Incident
 
 TERMINAL = {"runbook", "analyzed", "fix_proposed", "budget_exceeded", "llm_unavailable", "failed"}
 
 
-@dataclass(frozen=True)
-class IncidentRecord:
-    id: str
+class IncidentRecord(BaseModel):
+    """GET /api/v1/incidents/{id} 의 본문이기도 하다."""
+
+    incident_id: str
+    display_id: str
     status: str
     fingerprint: str
     incident: Incident
@@ -22,9 +25,48 @@ class IncidentRecord:
     alert_resolved_at: datetime | None
 
 
-class IncidentStore:
+class IncidentReader:
     def __init__(self, pool: ConnectionPool):
         self.pool = pool
+
+    def get(self, incident_id: str) -> IncidentRecord | None:
+        with self.pool.connection() as conn:
+            row = conn.execute(
+                """SELECT incident_id, display_id, status, fingerprint, incident, result, card_channel_id, card_message_id, alert_resolved_at
+                   FROM inf_incident_info WHERE incident_id = %s""",
+                (incident_id,),
+            ).fetchone()
+        return IncidentRecord.model_validate(row) if row else None
+
+    def display_id(self, incident_id: str) -> str | None:
+        """화면과 이벤트에 쓰는 번호(INF-YYYYMMDD-NN)."""
+        with self.pool.connection() as conn:
+            row = conn.execute("SELECT display_id FROM inf_incident_info WHERE incident_id = %s", (incident_id,)).fetchone()
+        return row["display_id"] if row else None
+
+    def llm_context(self, incident_id: str) -> dict:
+        """LLM 입력(app.llm.prompts.build_inf_incident_llm_input)의 장애 기록 값."""
+        with self.pool.connection() as conn:
+            return conn.execute(
+                """SELECT i.display_id, i.status,
+                          (SELECT count(*) FROM inf_incident_info p
+                           WHERE p.fingerprint = i.fingerprint AND p.incident_id <> i.incident_id
+                             AND p.occurred_at >= i.occurred_at - interval '24 hours' AND p.occurred_at < i.occurred_at
+                          )::int AS prev_24h_incidents
+                   FROM inf_incident_info i WHERE i.incident_id = %s""",
+                (incident_id,),
+            ).fetchone()
+
+    def actions(self, incident_id: str) -> list[dict]:
+        with self.pool.connection() as conn:
+            return conn.execute(
+                "SELECT action, target, approver, status, detail, approved_at, finished_at FROM inf_action WHERE incident_id = %s",
+                (incident_id,),
+            ).fetchall()
+
+
+class IncidentStore(IncidentReader):
+    """쓰기. 통합 API 만 쓴다."""
 
     def create(self, incident_id: str, fp: str, inc: Incident) -> None:
         with self.pool.connection() as conn, conn.transaction():
@@ -73,10 +115,10 @@ class IncidentStore:
         with self.pool.connection() as conn:
             conn.execute("UPDATE inf_incident_info SET alert_resolved_at = NULL WHERE incident_id = %s", (incident_id,))
 
-    def set_status(self, incident_id: str, status: str, *, report: str | None = None, **result) -> None:
+    def set_status(self, incident_id: str, status: str, report: str | None, result: dict) -> bool:
         cls = result.get("classification") or {}
         with self.pool.connection() as conn:
-            conn.execute(
+            return conn.execute(
                 """UPDATE inf_incident_info SET status = %s, updated_at = now(), report = coalesce(%s, report),
                      category = coalesce(%s, category), needs_code_fix = coalesce(%s, needs_code_fix),
                      result = result || %s,
@@ -84,65 +126,30 @@ class IncidentStore:
                    WHERE incident_id = %s""",
                 (status, report, cls.get("category"), cls.get("needs_code_fix"), Jsonb(result), status in TERMINAL,
                  incident_id),
-            )
+            ).rowcount == 1
 
-    def llm_context(self, incident_id: str) -> dict:
-        """LLM 입력(app.llm.prompts.build_inf_incident_llm_input)의 장애 기록 값."""
+    def set_card(self, incident_id: str, channel_id: str, message_id: str) -> bool:
         with self.pool.connection() as conn:
-            return conn.execute(
-                """SELECT i.display_id, i.status,
-                          (SELECT count(*) FROM inf_incident_info p
-                           WHERE p.fingerprint = i.fingerprint AND p.incident_id <> i.incident_id
-                             AND p.occurred_at >= i.occurred_at - interval '24 hours' AND p.occurred_at < i.occurred_at
-                          )::int AS prev_24h_incidents
-                   FROM inf_incident_info i WHERE i.incident_id = %s""",
-                (incident_id,),
-            ).fetchone()
+            return conn.execute("UPDATE inf_incident_info SET card_channel_id = %s, card_message_id = %s WHERE incident_id = %s",
+                                (channel_id, message_id, incident_id)).rowcount == 1
 
-    def get(self, incident_id: str) -> IncidentRecord | None:
-        with self.pool.connection() as conn:
-            row = conn.execute(
-                """SELECT incident_id, status, fingerprint, incident, result, card_channel_id, card_message_id, alert_resolved_at
-                   FROM inf_incident_info WHERE incident_id = %s""",
-                (incident_id,),
-            ).fetchone()
-        if not row:
-            return None
-        return IncidentRecord(row["incident_id"], row["status"], row["fingerprint"], Incident.model_validate(row["incident"]),
-                              row["result"], row["card_channel_id"], row["card_message_id"], row["alert_resolved_at"])
-
-    def display_id(self, incident_id: str) -> str | None:
-        """화면과 이벤트에 쓰는 번호(INF-YYYYMMDD-NN)."""
-        with self.pool.connection() as conn:
-            row = conn.execute("SELECT display_id FROM inf_incident_info WHERE incident_id = %s", (incident_id,)).fetchone()
-        return row["display_id"] if row else None
-
-    def set_card(self, incident_id: str, channel_id: str, message_id: str) -> None:
-        with self.pool.connection() as conn:
-            conn.execute("UPDATE inf_incident_info SET card_channel_id = %s, card_message_id = %s WHERE incident_id = %s",
-                         (channel_id, message_id, incident_id))
-
-    def start_action(self, incident_id: str, action: str, target: str, approver: str) -> bool:
-        """처음 승인이면 True. 같은 장애의 같은 조치는 한 번만 실행한다(두 사람이 동시에 눌러도)."""
-        with self.pool.connection() as conn:
-            row = conn.execute(
-                """INSERT INTO inf_action (incident_id, action, target, approver, status)
-                   VALUES (%s, %s, %s, %s, 'running')
-                   ON CONFLICT (incident_id, action) DO NOTHING RETURNING id""",
-                (incident_id, action, target, approver),
-            ).fetchone()
-        return row is not None
-
-    def finish_action(self, incident_id: str, action: str, status: str, detail: str) -> None:
+    def start_action(self, incident_id: str, action: str, target: str, approver: str, attempt_id: UUID) -> bool:
+        """처음 승인이면 True. 같은 장애의 같은 조치는 한 번만 실행한다(두 사람이 동시에 눌러도).
+        같은 attempt_id 로 다시 물으면 처음과 같은 답을 준다."""
         with self.pool.connection() as conn:
             conn.execute(
-                "UPDATE inf_action SET status = %s, detail = %s, finished_at = now() WHERE incident_id = %s AND action = %s",
-                (status, detail, incident_id, action),
+                """INSERT INTO inf_action (incident_id, action, target, approver, status, attempt_id)
+                   VALUES (%s, %s, %s, %s, 'running', %s)
+                   ON CONFLICT (incident_id, action) DO NOTHING""",
+                (incident_id, action, target, approver, attempt_id),
             )
+            row = conn.execute("SELECT attempt_id FROM inf_action WHERE incident_id = %s AND action = %s",
+                               (incident_id, action)).fetchone()
+        return row["attempt_id"] == attempt_id
 
-    def actions(self, incident_id: str) -> list[dict]:
+    def finish_action(self, incident_id: str, action: str, status: str, detail: str) -> bool:
         with self.pool.connection() as conn:
             return conn.execute(
-                "SELECT action, target, approver, status, detail, approved_at, finished_at FROM inf_action WHERE incident_id = %s",
-                (incident_id,),
-            ).fetchall()
+                "UPDATE inf_action SET status = %s, detail = %s, finished_at = now() WHERE incident_id = %s AND action = %s",
+                (status, detail, incident_id, action),
+            ).rowcount == 1

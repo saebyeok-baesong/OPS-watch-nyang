@@ -19,14 +19,14 @@ def capture(c, llm_calls) -> dict:
         inputs[schema.__name__] = json.loads(messages[-1].content)
         return demo_responder(schema, messages)
 
-    c.model_factory = fake_model_factory(responder, llm_calls)
+    c.worker.model_factory = fake_model_factory(responder, llm_calls)
     return inputs
 
 
 def test_root_cause_gets_the_designed_input(evidence, webhook, llm_calls, service):  # noqa: F811
     c = evidence
     inputs = capture(c, llm_calls)
-    c.__dict__["source"] = service[1]
+    c.use(source=service[1])
     post(c, webhook, 0)
     drain(c)
 
@@ -57,17 +57,17 @@ def test_crashloop_evidence_is_grouped_by_pod(evidence, webhook, llm_calls):  # 
     assert cls["incident"]["title"] == "web Pod 재시작 반복" and cls["evidence"]["pod_logs"]
 
 
-def test_same_fingerprint_within_24h_is_counted(container):
+def test_same_fingerprint_within_24h_is_counted(system):
     base = datetime(2026, 12, 4, 5, 0, tzinfo=timezone.utc)
     for i, hours in enumerate((30, 20, 1)):
         inc = Incident(alertname="A", alert_fingerprint=f"a{i}", app="api", namespace="maemusae", severity="critical",
                        message="x", occurred_at=base - timedelta(hours=hours))
-        container.store.create(f"old{i}", "fp", inc)
+        system.api.store.create(f"old{i}", "fp", inc)
     now = Incident(alertname="A", alert_fingerprint="a9", app="api", namespace="maemusae", severity="critical",
                    message="x", occurred_at=base)
-    container.store.create("now", "fp", now)
-    container.store.create("other", "fp2", now)
-    assert container.store.llm_context("now")["prev_24h_incidents"] == 2
+    system.api.store.create("now", "fp", now)
+    system.api.store.create("other", "fp2", now)
+    assert system.api.store.llm_context("now")["prev_24h_incidents"] == 2
 
 
 def test_secrets_and_personal_data_in_logs_are_masked():
