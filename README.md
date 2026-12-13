@@ -57,6 +57,7 @@ flowchart LR
 | `app/events.py`, `app/ingest.py` | 공통 이벤트를 stdout 에 남기는 쪽과, 통합 API 에서 검사해 장애 히스토리에 넣는 쪽. 저장이 실패해도 로그를 다시 보내면 같은 행이 된다 |
 | `app/records.py`, `app/api_client.py`, `app/auth.py` | worker 와 승인 봇이 저장하는 주소와 그것을 부르는 쪽, 프로그램별 토큰 |
 | `app/container.py` | 프로그램별 의존성 조립. DB 에 쓰는 구성 요소는 `ApiContainer` 에만 있다 |
+| `app/loki_sweep.py` | 저장하지 못한 이벤트를 Loki 에서 읽어 다시 보낸다 |
 | `app/worker.py` | worker 진입점. 큐 소비, 그래프 실행, 롤백 PR 열기, 메시지 게시, 해소 확인, 보안 보고 시각 확인 |
 | `app/approvals.py` | approvals 진입점. Discord Gateway 봇. 버튼 클릭을 받아 `rollback.approve`를 부른다. `approve <장애 ID> --by <이름>`은 Discord 없이 승인한다(`CLI_APPROVAL_ENABLED`) |
 | `app/graph/` | LangGraph 노드와 흐름. 체크포인터는 langgraph 스키마 |
@@ -120,7 +121,7 @@ flowchart LR
 | `LIGHT_MODEL`, `HEAVY_MODEL` | worker | `openai:<모델>` 형식. 기본값은 쓰기 전에 OpenAI 모델 목록에서 확인한다 |
 | `MODEL_PRICES` | worker | 100만 토큰당 [입력, 출력] USD. 비용 기록과 예산 상한의 근거 |
 | `INCIDENT_BUDGET_USD` | worker | 장애 하나(또는 보안 보고 하루)의 LLM 비용 상한 |
-| `LOKI_URL` | api | 스택트레이스와 Pod 로그 조회 |
+| `LOKI_URL` | api, worker | 스택트레이스와 Pod 로그 조회 |
 | `DISCORD_BOT_TOKEN` | worker, approvals | 메시지 게시와 버튼 수신을 같은 봇이 한다 |
 | `DISCORD_INCIDENT_CHANNEL_ID`, `DISCORD_SECURITY_CHANNEL_ID` | worker | 장애 채널, 보안 채널 |
 | `CLI_APPROVAL_ENABLED` | api, approvals | `true`면 `python -m app.approvals approve`로 Discord 없이 승인할 수 있다. 기본 `false`, 로컬 데모만 켠다 |
@@ -136,6 +137,7 @@ flowchart LR
 
 - `incident`, `security` 스키마에 쓰는 것은 api 뿐입니다. worker 는 읽기만 하는 계정으로 접속하고, 승인 봇은 DB 에 접속하지 않습니다.
 - api 가 멈추면 worker 는 저장할 수 있을 때까지 기다립니다. 저장하지 못한 채 다음 AI 호출을 하지 않습니다. 승인 봇은 승인을 저장하지 못하면 merge 하지 않고 다시 눌러 달라고 답합니다.
+- 장애 히스토리 이벤트는 저장에 실패해도 하던 일을 멈추지 않습니다. 같은 줄이 로그로 Loki 에 있고, worker 가 1분마다 최근 30분을 읽어 빠진 것을 다시 보냅니다.
 - 같은 장애는 한 번만 분석합니다. 지문 중복 제거(Redis, 10분)와 열린 알림 확인(같은 Alertmanager fingerprint가 해소 전이면 새 장애를 만들지 않음)이 함께 막습니다.
 - 같은 장애의 롤백은 한 번만 merge합니다. `inf_action (incident_id, action)` unique 제약이 동시 클릭도 막습니다.
 - merge 직전에 다시 확인합니다. `images.yaml`의 그 앱 이미지가 제안 때와 다르거나 PR에 커밋이 더해졌으면 merge하지 않습니다.

@@ -66,7 +66,7 @@ EVENTS: dict[str, Spec] = {
     "inf.alert.resolved": Spec("infrastructure", "INFO", "resolved", "해소", "경보 해소", source="collector"),
     "inf.incident.opened": Spec("infrastructure", "ERROR", "receive", "접수", "장애 접수", source="collector"),
     "inf.evidence.collected": Spec("infrastructure", "INFO", "receive", "접수", "근거 수집", source="collector"),
-    "inf.evidence.lookup_failed": Spec("infrastructure", "WARN", "receive", "접수", "직전 배포 조회 실패", source="collector"),
+    "inf.evidence.lookup_failed": Spec("infrastructure", "WARN", "receive", "접수", "근거 조회 실패", source="collector"),
     "inf.ai.classified": Spec("application", "INFO", "ai_step", "AI 분석", "장애 분류", actor="AI 경량 모델"),
     "inf.ai.runbook_retrieved": Spec("application", "INFO", "ai_step", "AI 분석", "런북 검색"),
     "inf.ai.root_cause_analyzed": Spec("application", "INFO", "ai_step", "AI 분석", "원인 분석", actor="AI 고성능 모델"),

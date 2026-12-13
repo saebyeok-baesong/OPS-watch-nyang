@@ -21,12 +21,14 @@ from app.infra import make_redis
 from app.ingest import EventStore, check, history_row
 from app.llm.cost import CostTracker
 from app.llm.router import LLMRouter, default_model_factory
+from app.loki_sweep import LokiSweep
 from app.metrics import Metrics
 from app.rag.embedder import CachedEmbedder, build_embedder
 from app.rag.ingest import IncrementalIngestor
 from app.rag.retriever import Retriever
 from app.security.scans import ScanSync
 from app.security.store import SecurityStore
+from app.sources.loki import LokiClient
 
 
 class Container:
@@ -55,6 +57,10 @@ class Container:
                         actor_hmac_key=s.actor_hmac_key)
 
     @cached_property
+    def loki(self) -> LokiClient | None:
+        return LokiClient(self.settings.loki_url) if self.settings.loki_url else None
+
+    @cached_property
     def infra(self):
         """INFRA 레포. GitHub App 설정이 없으면 None이고, 배포 이력과 롤백 제안이 빠진다."""
         if self.settings.infra_repo_backend == "local-git":
@@ -78,7 +84,7 @@ class ApiContainer(Container):
 
     @cached_property
     def metrics(self) -> Metrics:
-        return Metrics(self.queue)
+        return Metrics(self.queue, self.redis)
 
     @cached_property
     def store(self) -> IncidentStore:
@@ -96,12 +102,6 @@ class ApiContainer(Container):
         check(event, self.service)
         if row := history_row(event):
             self.event_store.save([row])
-
-    @cached_property
-    def loki(self):
-        from app.sources.loki import LokiClient
-
-        return LokiClient(self.settings.loki_url) if self.settings.loki_url else None
 
     @cached_property
     def kube(self):
@@ -167,6 +167,10 @@ class WorkerContainer(Container):
 
         return build_graph(Nodes(self.settings, self.router, self.retriever, self.cost, self.source),
                            self.settings.fix_max_attempts, checkpointer=checkpointer(self.db))
+
+    @cached_property
+    def sweep(self) -> LokiSweep | None:
+        return LokiSweep(self.loki, self.api, self.redis) if self.loki else None
 
     @cached_property
     def scans(self) -> ScanSync | None:

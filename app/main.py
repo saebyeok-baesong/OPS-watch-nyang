@@ -25,13 +25,26 @@ from app.events import Event
 from app.incident import AnalyzeJob, Deploy, Evidence, Incident, ResolvedJob
 from app.ingest import ORIGIN_SERVICE, EventBatch, InvalidEvent, check, history_row
 from app.security.findings import SecurityReportIn, Source, parse
+from app.sources.loki import LokiError
 
 log = logging.getLogger("api")
 
 
-def collect_evidence(c: ApiContainer, alert: Alert, now: datetime) -> Evidence:
-    """조회가 실패해도 접수는 한다. 각 클라이언트가 실패를 None이나 빈 목록으로 돌려준다."""
-    needs, ev = alert.kind.needs, Evidence()
+def collect_evidence(c: ApiContainer, alert: Alert, now: datetime) -> tuple[Evidence, str | None]:
+    """(근거, 조회 실패 코드). 조회가 실패해도 접수는 한다. 분류와 런북 안내는 알림 문구만으로도 된다."""
+    ev = Evidence()
+    if c.kube and Need.POD_EVENTS in alert.kind.needs and (pod := alert.labels.get("pod")):
+        ev.pod, ev.pod_events = pod, c.kube.pod_events(alert.namespace, pod)
+    try:
+        collect_logs(c, alert, now, ev)
+    except LokiError as e:
+        log.warning("loki: %s", e)
+        return ev, "LOKI_QUERY_FAILED"
+    return ev, None
+
+
+def collect_logs(c: ApiContainer, alert: Alert, now: datetime, ev: Evidence) -> None:
+    needs = alert.kind.needs
     pod = alert.labels.get("pod")
     if Need.STACKTRACE in needs and c.loki:
         if exc := c.loki.latest_exception(alert.namespace, alert.app, alert.starts_at, now):
@@ -43,9 +56,6 @@ def collect_evidence(c: ApiContainer, alert: Alert, now: datetime) -> Evidence:
         ev.pod = pod
     if Need.POD_LOGS in needs and c.loki and pod:
         ev.pod_logs = c.loki.pod_tail(alert.namespace, pod, alert.starts_at, now)
-    if Need.POD_EVENTS in needs and c.kube and pod:
-        ev.pod_events = c.kube.pod_events(alert.namespace, pod)
-    return ev
 
 
 def last_deploy(c: ApiContainer, app: str) -> tuple[Deploy | None, str | None]:
@@ -157,9 +167,10 @@ def create_app(container: ApiContainer | None = None) -> FastAPI:
                 already_open.append(open_id)
                 continue
             deploy, deploy_error = last_deploy(c, alert.app)
+            evidence, loki_error = collect_evidence(c, alert, now)
             inc = Incident(alertname=alert.name, alert_fingerprint=alert.fingerprint, app=alert.app, namespace=alert.namespace,
                            severity=alert.labels.get("severity", "unknown"), message=alert.summary,
-                           occurred_at=alert.starts_at, received_at=now, evidence=collect_evidence(c, alert, now),
+                           occurred_at=alert.starts_at, received_at=now, evidence=evidence,
                            deploy=deploy)
             incident_id, dup = accept(c, inc)
             if dup:
@@ -177,9 +188,10 @@ def create_app(container: ApiContainer | None = None) -> FastAPI:
             c.events.emit(Event("inf.evidence.collected", incident_id, key="collected", request_id=ev.request_id,
                                 deploy=deploy and deploy.event_fields(), **fields,
                                 evidence={"has_stacktrace": ev.stacktrace is not None}))
-            if deploy_error:
-                c.events.emit(Event("inf.evidence.lookup_failed", incident_id, key="lookup:deploy",
-                                    outcome="failure", error_code=deploy_error, **fields))
+            for source, error in (("deploy", deploy_error), ("loki", loki_error)):
+                if error:
+                    c.events.emit(Event("inf.evidence.lookup_failed", incident_id, key=f"lookup:{source}",
+                                        outcome="failure", error_code=error, **fields))
             accepted.append(incident_id)
         return {"accepted": accepted, "deduplicated": deduplicated, "already_open": already_open, "resolved": resolved}
 

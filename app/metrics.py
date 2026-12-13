@@ -1,9 +1,13 @@
 """api `/metrics`. 장애 결과와 LLM 비용 같은 이력은 PostgreSQL에서 직접 읽는다."""
+import time
+
 from prometheus_client import CollectorRegistry, Counter, generate_latest
 from prometheus_client.core import GaugeMetricFamily
+from redis import Redis
 from redis.exceptions import RedisError
 
 from app.core.queue import IncidentQueue
+from app.loki_sweep import SWEPT_KEY
 
 QUEUE_GAUGES = {
     "waiting": "접수됐지만 워커가 아직 가져가지 않은 장애 수",
@@ -32,13 +36,30 @@ class QueueCollector:
             yield GaugeMetricFamily(f"ops_queue_{key}", doc, value=depth[key])
 
 
+class SweepCollector:
+    """worker 는 지표를 내는 포트가 없다. 마지막으로 성공한 시각을 Redis 로 받아 여기서 낸다."""
+
+    def __init__(self, redis: Redis):
+        self.redis = redis
+
+    def collect(self):
+        try:
+            swept = self.redis.get(SWEPT_KEY)
+        except RedisError:
+            return
+        if swept is not None:
+            yield GaugeMetricFamily("loki_sweep_age_seconds", "worker 가 Loki 를 끝까지 읽은 뒤 지난 시간",
+                                    value=max(0, time.time() - float(swept)))
+
+
 class Metrics:
-    def __init__(self, queue: IncidentQueue):
+    def __init__(self, queue: IncidentQueue, redis: Redis):
         self.registry = CollectorRegistry()
         self.received = Counter("ops_incidents_received", "장애 접수 수", ["deduplicated"],
                                 registry=self.registry)
         self.rejected = Counter("ingest_rejected", "형식이 틀려 저장하지 않은 이벤트 수", ["service", "reason"], registry=self.registry)
         self.registry.register(QueueCollector(queue))
+        self.registry.register(SweepCollector(redis))
 
     def render(self) -> bytes:
         return generate_latest(self.registry)
