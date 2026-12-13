@@ -104,7 +104,7 @@ class Settings(BaseSettings):
 
     # 보안 일일 보고(한국 시각)
     security_report_hour_kst: int = 9
-    # GitHub Actions 스캔 결과가 올라오는 S3 버킷(maemusae-security-scans-<account_id>). 비우면 수집 Job이 돌지 않는다
+    # GitHub Actions 스캔 결과가 올라오는 S3 버킷(INFRA output security_scan_bucket). 비우면 가져오지 않는다
     security_scan_bucket: str = ""
 
     @field_validator("discord_approver_role_ids", mode="before")

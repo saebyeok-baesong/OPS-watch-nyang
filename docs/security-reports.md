@@ -4,7 +4,7 @@
 
 | 보내는 쪽 | 도구 | 경로 |
 | --- | --- | --- |
-| SERVICE, OPS, INFRA의 GitHub Actions | `trivy`, `gitleaks` | S3 버킷 -> 수집 CronJob(`python -m app.security.ingest_s3`) |
+| SERVICE, OPS, INFRA의 GitHub Actions | `trivy`, `gitleaks` | S3 버킷 -> worker -> `PUT /api/v1/security/scans` |
 | kube-bench Job | `kube-bench` | `POST /api/v1/security/kube-bench` |
 
 GitHub Actions 러너는 클러스터 밖이라 ClusterIP인 api에 닿지 않습니다. 그래서 CI는 api로 보내지 않습니다.
@@ -21,18 +21,18 @@ GitHub Actions 러너는 클러스터 밖이라 ClusterIP인 api에 닿지 않�
 
 계약은 [SPEC contracts/security-scan-upload.md](https://github.com/saebyeok-baesong/SPEC-watch-nyang/blob/main/contracts/security-scan-upload.md)에 있습니다. 요점만 옮깁니다.
 
-- 버킷: `maemusae-security-scans-<account_id>`(OPS 환경변수 `SECURITY_SCAN_BUCKET`)
-- 객체 키: `<repo>/<tool>/<YYYY-MM-DD>/<github_run_id>.json`. `repo`는 `SERVICE-maemusae`, `OPS-watch-nyang`, `INFRA-watch-nyang` 중 하나, `tool`은 `trivy`, `gitleaks` 중 하나
+- 버킷: INFRA output `security_scan_bucket`(OPS 환경변수 `SECURITY_SCAN_BUCKET`)
+- 객체 키: `security-scans/<repo>/<tool>/<YYYY-MM-DD>/<github_run_id>.json`. `repo`는 `SERVICE-maemusae`, `OPS-watch-nyang`, `INFRA-watch-nyang` 중 하나, `tool`은 `trivy`, `gitleaks` 중 하나
 - 본문: 도구의 JSON 출력 그대로. 감싸지 않는다
-- 쓰기: 각 레포의 GitHub OIDC 역할이 자기 `<repo>/` 아래에만 `PutObject`
-- 읽기: `incident` namespace의 `ops-security-ingest` ServiceAccount(Pod Identity)가 `ListBucket`, `GetObject`
+- 쓰기: 각 레포의 GitHub OIDC 역할이 자기 `security-scans/<repo>/` 아래에만 `PutObject`
+- 읽기: `watchnyang` namespace의 `ops-worker` ServiceAccount(Pod Identity)가 `security-scans/` 아래만 `ListBucket`, `GetObject`
 
 | `tool` | 도구 명령 | 본문 모양 |
 | --- | --- | --- |
 | `trivy` | `trivy image --format json` 또는 `trivy fs --format json` | 객체(`Results`) |
 | `gitleaks` | `gitleaks detect --report-format json` | 배열 |
 
-수집 Job은 결과의 `target`을 `repo`로, 실행 링크를 `https://github.com/<조직>/<repo>/actions/runs/<github_run_id>`로 남깁니다. 이미 넣은 키는 다시 넣지 않습니다. 키나 JSON 형식이 틀린 객체는 사유를 기록하고 건너뜁니다.
+api는 결과의 `target`을 `repo`로, 실행 링크를 `https://github.com/<조직>/<repo>/actions/runs/<github_run_id>`로 남깁니다. 이미 넣은 키는 다시 넣지 않습니다. 키나 JSON 형식이 틀린 객체는 사유를 기록하고 건너뜁니다.
 
 gitleaks 출력에는 찾은 비밀값이 들어 있습니다. OPS는 `Secret`, `Match`를 저장하지 않습니다. 보내는 쪽은 그 파일을 S3 말고 다른 곳(Actions 아티팩트, 로그)에 남기지 않습니다.
 

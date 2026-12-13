@@ -1,40 +1,39 @@
 # INFRA 레포가 준비할 것
 
-OPS 이미지 하나를 INFRA `gitops/`에서 세 Deployment, 마이그레이션 Job, 보안 스캔 수집 CronJob으로 올립니다. 이 문서는 그 정의를 쓰는 사람을 위한 목록입니다. 매니페스트 자체는 INFRA에 둡니다.
+OPS 이미지 하나를 INFRA `gitops/`에서 세 Deployment와 마이그레이션 Job으로 올립니다. 이 문서는 그 정의를 쓰는 사람을 위한 목록입니다. 매니페스트 자체는 INFRA에 둡니다.
 
 ## 워크로드
 
-모두 `incident` namespace에 둡니다.
+모두 `watchnyang` namespace에 둡니다.
 
 | 이름 | 명령 | 개수 | 쿠버네티스 권한 | 바깥으로 나가는 연결 |
 | --- | --- | --- | --- | --- |
 | api | 이미지 기본 명령(`uvicorn app.main:app --host 0.0.0.0 --port 8000`) | 1개 이상 | `maemusae` namespace의 `events` get, list | Loki, Kubernetes API, `api.github.com`, Redis, RDS ops |
-| worker | `python -m app.worker` | 2개 권장 | 없음(`automountServiceAccountToken: false`) | api, `api.openai.com`, `discord.com`, `api.github.com`, Redis, RDS ops(읽기, 체크포인트) |
+| worker | `python -m app.worker` | 2개 권장 | 없음(`automountServiceAccountToken: false`) | api, `api.openai.com`, `discord.com`, `api.github.com`, S3, Redis, RDS ops(읽기, 체크포인트) |
 | approvals | `python -m app.approvals` | 1개, `strategy: Recreate` | 없음 | api, `gateway.discord.gg`(wss), `discord.com`, `api.github.com` |
 | migrate | `python -m app.db` | Argo CD PreSync Job | 없음 | RDS ops |
-| ops-security-ingest | `python -m app.security.ingest_s3` | CronJob, `concurrencyPolicy: Forbid` | 없음 | S3, RDS ops |
 
 - api와 worker에 init container `python -m app.wait --schema`(worker는 `--schema --redis`)를 붙이면 마이그레이션이 끝난 뒤에 뜹니다.
 - api의 liveness probe는 `/livez`, readiness probe는 `/readyz`입니다. `/readyz`는 DB만 봅니다. Redis가 멈추면 지표 `dependency_up{name="redis"}`가 0이 되고 새 경보 접수는 503을 돌려줍니다. Alertmanager가 다시 보냅니다. 이 지표가 0이면 Discord로 알리는 규칙이 필요합니다.
 - api의 Service는 ClusterIP입니다. Alertmanager가 있는 monitoring namespace, kube-bench Job, worker, approvals에서만 들어오게 NetworkPolicy로 막습니다.
 - approvals를 두 개 띄우면 두 봇 세션이 같은 클릭을 받을 수 있습니다. merge는 DB 제약 때문에 한 번이지만 답이 두 번 달립니다. 그래서 한 개입니다.
 - 런북은 이미지 안 `knowledge/`에 있고 worker가 시작할 때 바뀐 청크만 임베딩합니다. 따로 Job이 필요 없습니다.
-- ECR 저장소는 `ops` 하나입니다. 위 다섯 워크로드가 모두 같은 이미지를 명령만 바꿔 씁니다.
+- ECR 저장소는 `ops` 하나입니다. 위 네 워크로드가 모두 같은 이미지를 명령만 바꿔 씁니다.
 
-### 보안 스캔 수집 CronJob
+### CI 보안 스캔 결과
 
-GitHub Actions 러너는 클러스터 밖이라 ClusterIP인 api에 닿지 않습니다. 그래서 CI는 Trivy, gitleaks JSON을 S3에 올리고, 이 CronJob이 가져와 security 스키마에 넣습니다. 계약은 [SPEC contracts/security-scan-upload.md](https://github.com/saebyeok-baesong/SPEC-watch-nyang/blob/main/contracts/security-scan-upload.md)에 있습니다.
+GitHub Actions 러너는 클러스터 밖이라 ClusterIP인 api에 닿지 않습니다. 그래서 CI는 Trivy, gitleaks JSON을 S3에 올립니다. worker가 10분마다 새 객체를 읽어 api로 보내고, api가 검사해 security 스키마에 넣습니다. 계약은 [SPEC contracts/security-scan-upload.md](https://github.com/saebyeok-baesong/SPEC-watch-nyang/blob/main/contracts/security-scan-upload.md)에 있습니다.
 
 | 항목 | 값 |
 | --- | --- |
-| namespace, ServiceAccount | `incident`, `ops-security-ingest` |
-| 일정 | `*/30 * * * *` 권장. 일일 보고(9시 KST)에 전날 결과가 들어가려면 클러스터가 뜬 뒤 9시 전에 한 번은 돌아야 한다 |
-| 환경변수 | `SECURITY_SCAN_BUCKET=maemusae-security-scans-<account_id>`, `AWS_REGION=ap-northeast-2`, `DATABASE_URL`, `INFRA_REPO`(실행 링크의 조직 이름을 여기서 읽는다) |
-| AWS 권한 | EKS Pod Identity. 그 버킷에 `s3:ListBucket`, `s3:GetObject`만 |
+| ServiceAccount | `watchnyang/ops-worker` |
+| worker 환경변수 | `SECURITY_SCAN_BUCKET`(INFRA output `security_scan_bucket`), `AWS_REGION=ap-northeast-2` |
+| api 환경변수 | `INFRA_REPO`(실행 링크의 조직 이름을 여기서 읽는다) |
+| AWS 권한 | EKS Pod Identity. `security-scans/` 아래만 `s3:ListBucket`, `s3:GetObject` |
 
-- 이미 넣은 객체 키는 security 스키마의 `security_scan_objects`에 남깁니다. 몇 번을 돌려도 같은 객체는 한 번만 들어가고, 두 Job이 겹쳐도 키 unique 제약이 막습니다.
-- 키나 JSON 형식이 틀린 객체는 사유와 함께 기록하고 다시 읽지 않습니다. S3 읽기가 실패하면 Job이 실패로 끝나고 다음 실행이 다시 읽습니다.
-- 버킷 lifecycle은 90일입니다. 객체가 지워져도 이미 넣은 결과는 security 스키마에 남습니다.
+- 이미 넣은 객체 키는 security 스키마의 `security_scan_objects`에 남깁니다. worker 둘이 같은 객체를 보내도 한 번만 들어갑니다.
+- 키나 JSON 형식이 틀린 객체와 20MiB를 넘는 객체는 사유와 함께 기록하고 다시 읽지 않습니다. S3 읽기가 실패하면 오류 로그를 남기고 10분 뒤 다시 읽습니다.
+- 객체는 90일 뒤 지워집니다. 이미 넣은 결과는 security 스키마에 남습니다.
 
 ## 데이터베이스와 Redis
 
@@ -58,7 +57,7 @@ RDS ops 의 DB `watchnyang` 하나에 스키마 셋을 둡니다. DB, 스키마,
 
 ### Redis
 
-`incident` namespace에 StatefulSet(Pod 하나)으로 띄웁니다. ElastiCache는 쓰지 않습니다. 큐(Redis Streams)와 캐시를 담습니다. AOF(`--appendonly yes`)와 PVC를 붙이면 하루 안의 Pod 재시작에는 큐 메시지가 남습니다.
+`watchnyang` namespace에 StatefulSet(Pod 하나)으로 띄웁니다. ElastiCache는 쓰지 않습니다. 큐(Redis Streams)와 캐시를 담습니다. AOF(`--appendonly yes`)와 PVC를 붙이면 하루 안의 Pod 재시작에는 큐 메시지가 남습니다.
 
 클러스터를 매일 내리면 Redis 데이터도 함께 사라집니다. 받아들인 결정이고, 뜻은 다음과 같습니다.
 
@@ -141,7 +140,7 @@ SERVICE, OPS의 CI가 씁니다. 권한은 Contents, Pull requests 쓰기와 Met
 
 | 보내는 쪽 | 경로 |
 | --- | --- |
-| GitHub Actions(Trivy, gitleaks) | S3 버킷에 올린다. 위 CronJob이 가져온다 |
+| GitHub Actions(Trivy, gitleaks) | S3 버킷에 올린다. worker가 가져온다 |
 | kube-bench Job(클러스터 안) | `POST /api/v1/security/kube-bench`로 api에 바로 보낸다 |
 
 형식은 [security-reports.md](security-reports.md)에 있습니다.

@@ -25,6 +25,7 @@ from app.metrics import Metrics
 from app.rag.embedder import CachedEmbedder, build_embedder
 from app.rag.ingest import IncrementalIngestor
 from app.rag.retriever import Retriever
+from app.security.scans import ScanSync
 from app.security.store import SecurityStore
 
 
@@ -166,6 +167,17 @@ class WorkerContainer(Container):
 
         return build_graph(Nodes(self.settings, self.router, self.retriever, self.cost, self.source),
                            self.settings.fix_max_attempts, checkpointer=checkpointer(self.db))
+
+    @cached_property
+    def scans(self) -> ScanSync | None:
+        """S3 의 CI 스캔 결과. 버킷 설정이 없으면 None 이다."""
+        s = self.settings
+        if not s.security_scan_bucket:
+            return None
+        import boto3
+
+        # 자격은 기본 체인(EKS Pod Identity)에서 온다
+        return ScanSync(self.security, boto3.client("s3", region_name=s.aws_region), s.security_scan_bucket, self.api.save_scan)
 
     @cached_property
     def digest(self):

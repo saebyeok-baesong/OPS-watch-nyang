@@ -6,13 +6,14 @@ from datetime import date
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Body, Depends, HTTPException, status
 from pydantic import BaseModel
 
 from app.auth import allow, get_container
 from app.container import ApiContainer
 from app.llm.cost import LlmCall, insert_call
 from app.rag.ingest import DocumentChange, apply_change
+from app.security.scans import record_scan
 
 worker = APIRouter(prefix="/api/v1", dependencies=[Depends(allow("worker"))])
 approvals = APIRouter(prefix="/api/v1", dependencies=[Depends(allow("approvals"))])
@@ -76,6 +77,11 @@ def add_llm_call(body: LlmCall, c: ApiContainer = Depends(get_container)) -> dic
 def change_document(body: DocumentChange, c: ApiContainer = Depends(get_container)) -> dict:
     apply_change(c.db, body)
     return {}
+
+
+@worker.put("/security/scans")
+def add_scan(key: str, body: bytes = Body(b"", media_type="application/octet-stream"), c: ApiContainer = Depends(get_container)) -> dict:
+    return record_scan(c.security, key, body, c.settings.infra_repo.split("/")[0])
 
 
 @worker.post("/security/reports/{day}/claim")

@@ -27,11 +27,10 @@ flowchart LR
     BOT -->|merge| INFRA
     INFRA -->|sync| ARGO[Argo CD]
     CI[GitHub Actions<br/>Trivy, gitleaks] -->|PutObject| S3[(S3 security-scans)]
-    S3 -->|ListBucket, GetObject| ING[ingest-s3 CronJob]
-    ING --> SDB[(RDS ops<br/>security)]
+    S3 -->|ListBucket, GetObject| W
     KB[kube-bench Job] -->|POST| HOOK
-    HOOK --> SDB
-    W -->|분석 결과, 비용, 보안 보고 저장| HOOK
+    HOOK --> SDB[(RDS ops<br/>incident, security)]
+    W -->|분석 결과, 비용, 스캔 결과, 보안 보고 저장| HOOK
     BOT -->|승인 기록 저장| HOOK
     W -->|보안 보고| DS[Discord 보안 채널]
 ```
@@ -44,7 +43,7 @@ flowchart LR
 | 4 분석 | 분류(경량 모델, 지문 캐시) -> 런북 검색(pgvector + 키워드) -> 코드 수정이 필요하면 스택트레이스 위치의 SERVICE 코드로 원인 분석 -> 수정 코드 생성(고성능 모델, diff가 아니면 사유를 붙여 한 번 더) -> diff 분석(바뀐 함수, 시그니처 변경) -> 영향 범위(import 그래프 역추적, 위험도). 장애당 비용 상한 | `app/graph/`, `app/llm/`, `app/rag/`, `app/analysis/` |
 | 5 보고 | 장애 하나에 장애 알림 하나. 요약, 근거, 원인, 수정안과 영향 범위와 diff, 런북 링크, 배포 직후면 롤백 버튼 | `app/discord/cards.py`, `app/worker.py` |
 | 6 조치 | 승인 역할(처음에는 풀스택, 인프라, 보안팀) 중 하나를 가진 사람만 승인. PR이 `images.yaml` 그 앱 한 줄만 바꾸는지 다시 보고 merge하고 기록. 알림이 해소되면 메시지에 해소 확인 | `app/rollback.py`, `app/approvals.py` |
-| 보안 일일 보고 | CI 스캔은 S3에서, kube-bench는 api로 받아 비밀값 없이 security 스키마에 쌓고, 매일 9시(KST)에 요약해 보안 채널에 올린다 | `app/security/`, [docs/security-reports.md](docs/security-reports.md) |
+| 보안 일일 보고 | CI 스캔은 worker가 S3에서 읽어 api로 보내고, kube-bench는 api로 바로 받아 비밀값 없이 security 스키마에 쌓고, 매일 9시(KST)에 요약해 보안 채널에 올린다 | `app/security/`, [docs/security-reports.md](docs/security-reports.md) |
 
 ## 모듈
 
@@ -66,7 +65,7 @@ flowchart LR
 | `app/analysis/` | 코드 근거 자르기(`code_context.py`), diff 분석(`diff.py`), 영향 범위(`impact.py`). 지금은 Python(api, SERVICE `backend/`)만 본다 |
 | `app/sources/` | 바깥 시스템 클라이언트. Loki, Kubernetes 이벤트, GitHub App(INFRA 롤백, SERVICE 코드 읽기), 로컬 데모용 git 저장소(`local_git.py`) |
 | `app/discord/` | Discord REST 클라이언트와 메시지 빌더 |
-| `app/security/` | 도구별 파서(Trivy, gitleaks, kube-bench), S3 수집 진입점(`ingest_s3.py`), security 스키마 저장, 일일 보고 |
+| `app/security/` | 도구별 파서(Trivy, gitleaks, kube-bench), S3 스캔 결과 가져오기(`scans.py`), security 스키마 저장, 일일 보고 |
 | `app/core/` | 에러 지문, Redis Streams 큐, 장애 저장소 |
 | `app/db.py`, `migrations/incident/`, `migrations/security/` | DB `watchnyang` 의 연결, 스키마별 Alembic 마이그레이션, 계정별 테이블 권한 |
 | `knowledge/` | 런북 원문. 워커가 시작할 때 바뀐 청크만 임베딩한다 |
@@ -131,7 +130,7 @@ flowchart LR
 | `SERVICE_SOURCE_DIRS`, `SERVICE_REF` | worker | 수정안을 만들 앱과 SERVICE 안 소스 디렉터리(기본 `{"api": "backend"}`), 읽을 ref(기본 `main`) |
 | `INFRA_REPO_BACKEND` | api, worker, approvals | `github`(기본) 또는 `local-git`. `local-git`은 `INFRA_LOCAL_GIT_DIR`의 bare git 저장소를 INFRA 레포로 쓴다. 로컬 데모 전용 |
 | `ROLLBACK_APPS`, `ROLLBACK_WINDOW_MIN` | worker | 롤백을 제안할 앱과 배포 뒤 시간 범위(기본 web, api와 30분) |
-| `SECURITY_SCAN_BUCKET`, `AWS_REGION` | ingest-s3 | CI 스캔 결과 버킷(`maemusae-security-scans-<account_id>`). 자격은 Pod Identity |
+| `SECURITY_SCAN_BUCKET`, `AWS_REGION` | worker | CI 스캔 결과 버킷(INFRA output `security_scan_bucket`). 비우면 가져오지 않는다. 자격은 Pod Identity |
 
 ## 지키는 것
 
