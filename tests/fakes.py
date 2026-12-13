@@ -46,6 +46,8 @@ class FakeGitHub:
     pulls: list[dict] = field(default_factory=list)
     calls: list[tuple[str, str]] = field(default_factory=list)
     tokens_issued: int = 0
+    merge_not_ready: int = 0  # merge 를 이만큼 405 로 거절한다
+    down: bool = False
     # 브랜치에 images.yaml 말고 더 바뀐 파일(이름, 상태). 테스트가 섞인 PR을 만들 때 쓴다
     extra_files: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
 
@@ -62,12 +64,14 @@ class FakeGitHub:
     def handle(self, request: httpx.Request) -> httpx.Response:
         path, method = request.url.path, request.method
         self.calls.append((method, path))
+        if self.down:
+            return httpx.Response(403, json={"message": "API rate limit exceeded"})
         body = json.loads(request.content) if request.content else {}
         if path.startswith("/app/installations/"):
             self.tokens_issued += 1
             return httpx.Response(201, json={"token": "inst-token",
                                              "expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()})
-        assert request.headers["Authorization"] == "Bearer inst-token"
+        assert request.headers.get("Authorization") == "Bearer inst-token" or (method == "GET" and "Authorization" not in request.headers)
         prefix = f"/repos/{OWNER}/{REPO}"
         path = path.removeprefix(prefix)
         params = request.url.params
@@ -109,6 +113,9 @@ class FakeGitHub:
             pr = self.pulls[int(path.split("/")[2]) - 1]
             if method == "GET":
                 return httpx.Response(200, json=self._pr_json(pr))
+            if self.merge_not_ready:
+                self.merge_not_ready -= 1
+                return httpx.Response(405, json={"message": "Pull Request is not mergeable"})
             if self.branches[pr["head"]][0].sha != body["sha"]:
                 return httpx.Response(409, json={"message": "Head branch was modified"})
             self.commit(pr["base"], self.branches[pr["head"]][0].text, body["commit_title"], datetime.now(timezone.utc))
@@ -135,9 +142,10 @@ class FakeGitHub:
     def main_images_text(self) -> str:
         return self.branches["main"][0].text
 
-    def repo(self, private_key: str) -> InfraRepo:
+    def repo(self, private_key: str | None) -> InfraRepo:
         http = httpx.Client(base_url="https://api.github.com", transport=httpx.MockTransport(self.handle))
-        return InfraRepo(f"{OWNER}/{REPO}", "main", PATH, GitHubAppAuth("12345", "678", private_key, http), http)
+        auth = GitHubAppAuth("12345", "678", private_key, http) if private_key else None
+        return InfraRepo(f"{OWNER}/{REPO}", "main", PATH, auth, http)
 
 
 class FakeDiscord:

@@ -36,22 +36,22 @@ def test_code_bug_right_after_deploy_gets_root_cause_and_a_rollback_button(evide
 
     assert final["outcome"] == "analyzed"
     assert llm_calls == [("fake:light", "Classification"), ("fake:heavy", "RootCause")]
-    assert len(github.pulls) == 1 and final["rollback_pr"].plan.app == "api"
+    assert github.pulls == [] and final["rollback_plan"].app == "api"
     [(channel, card, reply_to)] = c.discord.posts
     assert channel == "C-INC" and reply_to is None
-    [button, link] = card["components"][0]["components"]
-    assert button["custom_id"] == f"rollback:{incident_id}" and link["url"] == final["rollback_pr"].url
+    [button] = card["components"][0]["components"]
+    assert button["custom_id"] == f"rollback:{incident_id}"
     names = [f["name"] for f in card["embeds"][0]["fields"]]
     assert names[:3] == ["앱", "분류", "LLM 비용"] and {"원인", "근거", "롤백 제안"} <= set(names)
     record = c.api.store.get(incident_id)
-    assert record.card_message_id == "m1" and record.result["rollback_pr"]["number"] == 1
+    assert record.card_message_id == "m1" and record.result["rollback_plan"]["app"] == "api"
 
 
 def test_crashloop_without_code_fix_uses_only_the_light_model_and_links_runbooks(evidence, webhook, llm_calls):
     post(evidence, webhook, 1)
     [final] = drain(evidence)
     assert final["outcome"] == "runbook" and llm_calls == [("fake:light", "Classification")]
-    assert final["rollback_pr"] is None, "web은 이력 안에서 배포가 없었다"
+    assert final["rollback_plan"] is None, "web은 이력 안에서 배포가 없었다"
     card = evidence.discord.posts[0][1]
     runbooks = next(f["value"] for f in card["embeds"][0]["fields"] if f["name"] == "런북")
     assert "knowledge/k8s/crashloop.md" in runbooks and "components" not in card
@@ -65,7 +65,7 @@ def test_runbook_branch_also_gets_a_rollback_button_right_after_a_deploy(evidenc
     [final] = drain(evidence)
 
     assert final["outcome"] == "runbook" and llm_calls == [("fake:light", "Classification")]
-    assert final["rollback_pr"].plan.app == "web"
+    assert final["rollback_plan"].app == "web"
     card = evidence.discord.posts[0][1]
     assert card["components"][0]["components"][0]["custom_id"] == f"rollback:{incident_id}"
 
@@ -116,7 +116,7 @@ def test_llm_unreachable_still_reports_with_runbooks_and_rollback(evidence, webh
 
     assert final["outcome"] == "llm_unavailable" and "classification" not in final
     assert final["context_docs"], "분류 없이도 경보 이름과 메시지로 런북을 찾는다"
-    assert final["rollback_pr"] is not None, "롤백 제안은 배포 이력만 보므로 LLM 없이도 나간다"
+    assert final["rollback_plan"] is not None, "롤백 제안은 배포 이력만 보므로 LLM 없이도 나간다"
     record = evidence.api.store.get(incident_id)
     assert record.status == "llm_unavailable" and "LLM 호출 실패" in record.result["error"]
     [(_, card, _)] = evidence.discord.posts
@@ -134,12 +134,12 @@ def test_resolved_alert_replies_on_the_card(evidence, webhook):
     assert evidence.api.store.get(incident_id).alert_resolved_at is not None
 
 
-def test_redelivered_message_does_not_post_a_second_card(evidence, webhook, github):
+def test_redelivered_message_does_not_post_a_second_card(evidence, webhook):
     post(evidence, webhook, 0)
     [(msg_id, job)] = list(evidence.api.queue.consume("w1", count=1, block_ms=10))
     process(evidence.worker, msg_id, job)
     process(evidence.worker, msg_id, job)
-    assert len(evidence.discord.posts) == 1 and len(github.pulls) == 1
+    assert len(evidence.discord.posts) == 1
 
 
 class WorkerKilled(BaseException):

@@ -21,7 +21,6 @@ flowchart LR
     Q --> W[worker<br/>4 분석 LangGraph]
     W -->|tarball 읽기| SVC[(SERVICE 레포)]
     W -->|메시지| DC[Discord 장애 채널<br/>5 보고]
-    W -->|롤백 PR| INFRA
     DC -->|버튼| BOT[approvals<br/>6 조치]
     BOT -->|merge| INFRA
     INFRA -->|sync| ARGO[Argo CD]
@@ -51,13 +50,13 @@ flowchart LR
 | `app/incident.py` | 장애(`Incident`), 근거(`Evidence`), 배포(`Deploy`), 큐 메시지(`AnalyzeJob`, `ResolvedJob`)의 모양 |
 | `app/alerts.py` | Alertmanager payload 파싱과 알림 종류 표 `ALERT_KINDS`. 표 하나가 대상 라벨, 수집할 근거, 롤백 여부를 정한다 |
 | `app/deploys.py` | INFRA `images.yaml` 계약(파싱, 한 줄 바꾸기)과 git 이력에서 직전 배포 찾기 |
-| `app/rollback.py` | 롤백 제안 조건, PR 내용, 승인 처리(권한, 중복, 제안 뒤 변경 확인, PR diff 확인, merge) |
+| `app/rollback.py` | 롤백 제안 조건, PR 내용, 승인 처리(권한, 중복, 제안 뒤 변경 확인, PR 열기, PR diff 확인, merge) |
 | `app/main.py` | api 진입점. 알림 webhook, kube-bench 결과 webhook, 장애 조회, `/livez`, `/readyz`, `/metrics` |
 | `app/events.py`, `app/ingest.py` | 공통 이벤트를 stdout 에 남기는 쪽과, 통합 API 에서 검사해 장애 히스토리에 넣는 쪽. 저장이 실패해도 로그를 다시 보내면 같은 행이 된다 |
 | `app/records.py`, `app/api_client.py`, `app/auth.py` | worker 와 승인 봇이 저장하는 주소와 그것을 부르는 쪽, 프로그램별 토큰 |
 | `app/container.py` | 프로그램별 의존성 조립. DB 에 쓰는 구성 요소는 `ApiContainer` 에만 있다 |
 | `app/loki_sweep.py` | 저장하지 못한 이벤트를 Loki 에서 읽어 다시 보낸다 |
-| `app/worker.py` | worker 진입점. 큐 소비, 그래프 실행, 롤백 PR 열기, 메시지 게시, 해소 확인, 보안 보고 시각 확인 |
+| `app/worker.py` | worker 진입점. 큐 소비, 그래프 실행, 롤백 제안, 메시지 게시, 해소 확인, 보안 보고 시각 확인 |
 | `app/approvals.py` | approvals 진입점. Discord Gateway 봇. 버튼 클릭을 받아 `rollback.approve`를 부른다. `approve <장애 ID> --by <이름>`은 Discord 없이 승인한다(`CLI_APPROVAL_ENABLED`) |
 | `app/graph/` | LangGraph 노드와 흐름. 체크포인터는 langgraph 스키마 |
 | `app/llm/` | 모델 분리와 응답 캐시(`router.py`), 비용과 예산(`cost.py`), 프롬프트, 출력 스키마, 가짜 LLM |
@@ -125,7 +124,7 @@ flowchart LR
 | `DISCORD_INCIDENT_CHANNEL_ID`, `DISCORD_SECURITY_CHANNEL_ID` | worker | 장애 채널, 보안 채널 |
 | `CLI_APPROVAL_ENABLED` | api, approvals | `true`면 `python -m app.approvals approve`로 Discord 없이 승인할 수 있다. 기본 `false`, 로컬 데모만 켠다 |
 | `DISCORD_APPROVER_ROLE_IDS` | approvals | 승인 역할 ID, 쉼표로 나눈다. 하나라도 가진 사람이 승인한다. 처음에는 풀스택, 인프라, 보안팀 셋이고 나중에 줄인다. 비우면 아무도 승인하지 못한다 |
-| `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY` | api, worker, approvals | 롤백 App. INFRA 레포 읽기(배포 이력)와 쓰기(롤백 PR, merge). CI의 이미지 PR App과 다른 App이다 |
+| `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY` | approvals | 롤백 App. 승인된 롤백 PR을 열고 merge한다. 비우면 승인해도 되돌리지 못한다고 답한다. CI의 이미지 PR App과 다른 App이다. 배포 이력은 api가 키 없이 읽는다(INFRA는 공개 저장소) |
 | `CODE_APP_ID`, `CODE_APP_INSTALLATION_ID`, `CODE_APP_PRIVATE_KEY` | worker | 코드 읽기 App. SERVICE 레포 Contents 읽기만. 비우면 코드 없이 원인 분석에서 끝난다 |
 | `SERVICE_SOURCE_DIRS`, `SERVICE_REF` | worker | 수정안을 만들 앱과 SERVICE 안 소스 디렉터리(기본 `{"api": "backend"}`), 읽을 ref(기본 `main`) |
 | `INFRA_REPO_BACKEND` | api, worker, approvals | `github`(기본) 또는 `local-git`. `local-git`은 `INFRA_LOCAL_GIT_DIR`의 bare git 저장소를 INFRA 레포로 쓴다. 로컬 데모 전용 |

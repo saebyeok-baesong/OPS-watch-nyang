@@ -80,7 +80,7 @@ Secrets Manager `maemusae/ops`에 넣고 External Secrets로 옮깁니다.
 | `OPENAI_API_KEY` | worker. OpenAI 실제 키가 아니라 LiteLLM 가상 키(Secrets Manager `watchnyang/ops-llm-key`). `OPENAI_BASE_URL=http://litellm.watchnyang.svc:4000` 과 같이 준다 |
 | `ACTOR_HMAC_KEY` | approvals. 이벤트 로그에 승인한 사람을 Discord ID 대신 가명(`op_v1_` 뒤 64자, SPEC 공통 이벤트 형식의 가명 규칙)으로 남기는 키. 32자 이상 |
 | `DISCORD_BOT_TOKEN` | worker, approvals |
-| `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY` | 롤백 App. api(배포 이력 읽기), worker(롤백 PR 열기), approvals(merge) |
+| `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY` | 롤백 App. approvals만 쓴다(롤백 PR 열기, merge) |
 | `CODE_APP_ID`, `CODE_APP_INSTALLATION_ID`, `CODE_APP_PRIVATE_KEY` | 코드 읽기 App. worker(SERVICE 소스 읽기) |
 
 비밀이 아닌 값(`DATABASE_URL`, `DB_IAM_AUTH`, `DB_POOL_MAX`, `REDIS_URL`, `OPS_API_URL`, `ENVIRONMENT`(`production`, `development`, `local`, `test` 중 하나. 다른 값이면 시작하지 않는다), `OPENAI_BASE_URL`, `LOKI_URL`, `DISCORD_*_CHANNEL_ID`, `DISCORD_APPROVER_ROLE_IDS`, `LIGHT_MODEL`, `HEAVY_MODEL`, `MODEL_PRICES`, `ROLLBACK_APPS`, `SECURITY_SCAN_BUCKET`)은 ConfigMap에 둡니다.
@@ -92,7 +92,7 @@ Secrets Manager `maemusae/ops`에 넣고 External Secrets로 옮깁니다.
 | App | 쓰는 곳 | 하는 일 | 리뷰 규칙 우회 |
 | --- | --- | --- | --- |
 | 이미지 PR App | SERVICE, OPS의 GitHub Actions | 새 digest로 `images.yaml`의 자기 줄을 바꾸는 PR을 연다 | 없음. 사람이 리뷰하고 merge한다 |
-| 롤백 App | 클러스터 안 OPS | 배포 이력을 읽고, 롤백 PR을 열고, Discord 승인 뒤 merge한다 | INFRA `main` ruleset에서 이 App 하나만 |
+| 롤백 App | 클러스터 안 OPS approvals | Discord 승인 뒤 롤백 PR을 열고 merge한다 | INFRA `main` ruleset에서 이 App 하나만 |
 | 코드 읽기 App | 클러스터 안 OPS worker | SERVICE 소스를 tarball로 읽어 원인 분석, 수정안, 영향 범위에 쓴다 | 없음. 읽기만 한다 |
 
 ### 롤백 App
@@ -102,8 +102,8 @@ Discord에서 사람이 승인했으면 merge 때 GitHub 리뷰를 다시 받지
 1. 조직 `saebyeok-baesong`에 GitHub App을 만듭니다. Webhook은 끕니다.
 2. Repository permissions는 Contents(Read and write), Pull requests(Read and write), Metadata(Read)만 줍니다. Workflows, Administration, Actions, Secrets를 비롯한 다른 권한과 Organization permissions는 주지 않습니다.
 3. 설치 범위는 "Only select repositories"로 INFRA-watch-nyang 하나만 고릅니다. 설치 ID가 `GITHUB_APP_INSTALLATION_ID`입니다.
-4. private key를 만들어 Secrets Manager `maemusae/ops`의 `GITHUB_APP_PRIVATE_KEY`로 넣습니다. `maemusae/` 경로 밖에는 두지 않고, 내려받은 `.pem` 파일은 넣은 뒤 지웁니다. 이 키를 담은 쿠버네티스 Secret은 approvals ServiceAccount만 읽게 합니다(지금 코드의 api, worker 사용은 PR 본문의 미결 질문).
-5. INFRA `main` ruleset의 우회 목록(bypass list)에 이 App 하나만 넣습니다. 우회는 `main` 브랜치에만 적용합니다. 다른 브랜치, 다른 레포, 다른 App이나 사람으로 우회 범위를 넓히려면 보안팀 리뷰를 받습니다.
+4. private key를 만들어 Secrets Manager `maemusae/github-rollback-app`에 App ID, 설치 ID와 함께 넣습니다. `maemusae/` 경로 밖에는 두지 않고, 내려받은 `.pem` 파일은 넣은 뒤 지웁니다. 이 키를 담은 쿠버네티스 Secret은 approvals만 받습니다. worker는 되돌릴 이미지를 장애 기록에 남기기만 하고, api는 배포 이력을 키 없이 읽습니다.
+5. INFRA `main` ruleset의 우회 목록(bypass list)에 이 App 하나만 넣습니다. 봇은 PR을 열자마자 merge하므로, 우회가 없으면 필수 검사가 끝나기 전이라 GitHub가 거절합니다. 우회는 `main` 브랜치에만 적용합니다. 다른 브랜치, 다른 레포, 다른 App이나 사람으로 우회 범위를 넓히려면 보안팀 리뷰를 받습니다.
 
 GitHub App 권한은 파일 단위로 좁힐 수 없습니다. Contents 쓰기가 있으면 INFRA의 어떤 파일이든 바꿀 수 있습니다. 그래서 OPS 코드가 merge 직전에 PR을 다시 확인하고, 아래 중 하나라도 어긋나면 merge하지 않고 장애 알림에 거부 사유를 답니다(`app/rollback.py`의 `diff_problem`).
 

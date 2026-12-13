@@ -11,6 +11,7 @@ from app.rollback import Status, approve, propose
 from app.sources.local_git import LocalGitInfraRepo
 from tests.conftest import DEPLOYED_AT, INFRA_ROLE
 from tests.fakes import image, images_yaml
+from tests.test_rollback import with_proposal as with_plan
 from tests.test_rollback import PLAN, WINDOW, incident
 
 PATH = "gitops/apps/images.yaml"
@@ -63,12 +64,10 @@ def main_images(infra) -> dict[str, str]:
     return infra.current_images()
 
 
-def with_proposal(c, incident_id="inc1"):
-    inc = incident()
-    c.api.store.create(incident_id, "fp", inc)
-    pr = rollback.open_pr(c.infra, incident_id, inc, PLAN)
-    c.api.store.set_status(incident_id, "analyzed", None, {"rollback_pr": pr.model_dump(mode="json")})
-    return pr
+def with_proposal(c):
+    """승인 봇이 PR을 열고 merge 전에 죽은 뒤와 같은 상태. 다시 승인하면 이 PR을 이어서 쓴다."""
+    with_plan(c)
+    rollback.open_pr(c.infra, "inc1", incident(), PLAN)
 
 
 def test_history_gives_the_deploy_and_the_previous_image(repo):
@@ -123,7 +122,7 @@ def test_approval_refuses_when_someone_pushed_to_the_pr_branch(local, repo):
     push_images(repo[1], local.infra._file("ops/rollback-inc1-api") + "# 손으로 고침\n", "fix", branch="ops/rollback-inc1-api")
 
     result = approve(local.approvals.store, local.infra, "inc1", "U", [INFRA_ROLE], [INFRA_ROLE])
-    assert result.status == Status.STALE and "#1" in result.detail
+    assert result.status == Status.REJECTED and "#1" in result.detail
     assert main_images(local.infra)["api"] == image("api", "a2")
 
 

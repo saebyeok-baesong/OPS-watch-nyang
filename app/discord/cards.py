@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from app.graph.nodes import impact_summary
 from app.incident import Incident
-from app.rollback import RollbackPR, short
+from app.rollback import RollbackPlan, short
 
 TITLE_MAX, DESC_MAX, FIELD_MAX, LABEL_MAX = 256, 4096, 1024, 80
 # 메시지는 한눈에 읽는 요약이다. 전문은 장애 조회 API의 report에 남는다
@@ -61,8 +61,7 @@ def _runbooks(docs: list[dict], base_url: str) -> str:
     return "\n".join(f"[{i}]({base_url.rstrip('/')}/{i})" for i in ids)
 
 
-def incident_card(incident_id: str, state: dict, rollback: RollbackPR | None, runbook_base_url: str,
-                  rollback_note: str | None = None) -> dict:
+def incident_card(incident_id: str, state: dict, rollback: RollbackPlan | None, runbook_base_url: str) -> dict:
     inc = Incident.model_validate(state["incident"])
     outcome = state.get("outcome", "failed")
     look = LOOKS.get(outcome, Look("❓", outcome, 0x95A5A6))
@@ -93,10 +92,7 @@ def incident_card(incident_id: str, state: dict, rollback: RollbackPR | None, ru
     if docs := state.get("context_docs"):
         fields.append(_field("런북", _runbooks(docs, runbook_base_url)))
     if rollback:
-        p = rollback.plan
-        fields.append(_field("롤백 제안", f"`{p.app}` `{short(p.from_image)}` -> `{short(p.to_image)}` · [INFRA PR #{rollback.number}]({rollback.url})"))
-    elif rollback_note:
-        fields.append(_field("롤백", rollback_note))
+        fields.append(_field("롤백 제안", f"`{rollback.app}` `{short(rollback.from_image)}` -> `{short(rollback.to_image)}`"))
     if state.get("error"):
         fields.append(_field("중단 사유", clip(state["error"], BODY_MAX)))
 
@@ -115,13 +111,11 @@ def incident_card(incident_id: str, state: dict, rollback: RollbackPR | None, ru
     return message
 
 
-def approve_row(incident_id: str, rollback: RollbackPR) -> dict:
-    """버튼 값은 장애 ID뿐이다. 무엇을 merge할지는 승인 봇이 장애 기록에서 다시 읽는다."""
-    p = rollback.plan
+def approve_row(incident_id: str, rollback: RollbackPlan) -> dict:
+    """버튼 값은 장애 ID뿐이다. 무엇을 되돌릴지는 승인 봇이 장애 기록에서 다시 읽는다."""
     return {"type": 1, "components": [
         {"type": 2, "style": 4, "custom_id": f"{APPROVE_PREFIX}{incident_id}",
-         "label": clip(f"롤백 승인: {p.app} -> {short(p.to_image)}", LABEL_MAX)},
-        {"type": 2, "style": 5, "url": rollback.url, "label": f"INFRA PR #{rollback.number}"},
+         "label": clip(f"롤백 승인: {rollback.app} -> {short(rollback.to_image)}", LABEL_MAX)},
     ]}
 
 

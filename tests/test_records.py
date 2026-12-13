@@ -97,7 +97,7 @@ def test_events_lost_to_an_outage_do_not_delay_the_analysis(evidence, webhook): 
 
 
 def test_approval_that_cannot_be_saved_does_not_merge(system, github):
-    with_proposal(system, github)
+    with_proposal(system)
     line = flaky(system.approvals)
     for down in (lambda m, p: True, lambda m, p: "/actions/" in p):
         line.refuse = down
@@ -110,7 +110,7 @@ def test_approval_that_cannot_be_saved_does_not_merge(system, github):
 
 
 def test_approval_whose_answer_was_lost_still_merges_once(system, github):
-    with_proposal(system, github)
+    with_proposal(system)
     flaky(system.approvals).lose = first(2)
     assert click(system)[0] == Status.MERGED
     assert click(system)[0] == Status.ALREADY
@@ -118,7 +118,7 @@ def test_approval_whose_answer_was_lost_still_merges_once(system, github):
 
 
 def test_a_merge_is_reported_even_if_its_result_cannot_be_saved(system, github):
-    with_proposal(system, github)
+    with_proposal(system)
     flaky(system.approvals).refuse = lambda m, p: m == "PUT"
     assert click(system)[0] == Status.MERGED
     assert "롤백 PR merge" in system.discord.posts[-1][1]["content"]

@@ -78,9 +78,10 @@ def test_same_fault_on_two_replicas_is_one_incident(system, webhook):
     assert len(body["accepted"]) == 1 and body["deduplicated"] == body["accepted"]
 
 
-def test_lookup_failures_still_accept(system, webhook):
+def test_lookup_failures_still_accept(system, webhook, github):
     loki, _ = fakes.loki(fail=True)
-    system.use(loki=loki, infra=None)
+    system.use(loki=loki, infra=github.repo(None))
+    github.down = True
     body = TestClient(create_app(system.api), headers=TOKEN).post("/api/v1/alerts/alertmanager", json=webhook).json()
     exc = jobs(system)["MaemusaeUnhandledException"].incident
     assert len(body["accepted"]) == 2 and exc.evidence.stacktrace is None and exc.deploy is None
@@ -88,7 +89,7 @@ def test_lookup_failures_still_accept(system, webhook):
     with system.db.connection() as conn:
         codes = conn.execute("""SELECT detail_body #>> '{error,code}' AS code FROM inf_incident_history
                                 WHERE title = '근거 조회 실패'""").fetchall()
-    assert [r["code"] for r in codes] == ["LOKI_QUERY_FAILED"] * 2
+    assert sorted(r["code"] for r in codes) == ["INFRA_HISTORY_HTTP"] * 2 + ["LOKI_QUERY_FAILED"] * 2
 
 
 def test_tokens_are_separate(system, webhook):

@@ -68,7 +68,7 @@ AUTO_APPROVE=1 demo/scenarios/bad-deploy.sh  # 묻지 않고 승인한다(리허
 | --- | --- | --- |
 | 1. CI 이미지 PR이 merge된 것처럼 gitops `main`의 api 줄을 v2 digest로 바꾼다 | 터미널. deployer가 v2로 바꾸고 `GET /api/auth/terms`가 500 | 배포 후 3초 |
 | 2. Loki 규칙 `MaemusaeUnhandledException`이 울리고 Alertmanager가 OPS로 보낸다. OPS가 스택트레이스(Loki)와 직전 배포(gitops 이력)를 붙여 큐에 넣고 worker가 분석한다 | Grafana 5xx 급증, worker 로그의 장애 메시지(분류, 근거 `KeyError: 'TERMS_OF_SERVICE_V2'`, 배포 0분 전, 롤백 제안, 런북) | 배포 후 35초 안팎 |
-| 3. 승인. Enter(또는 Discord 버튼)를 누르면 OPS가 롤백 PR(로컬 브랜치)의 diff를 확인하고 `main`에 squash merge한다 | 터미널의 `merged: PR #1 merge ...`, worker 로그의 답글 | 즉시 |
+| 3. 승인. Enter(또는 Discord 버튼)를 누르면 OPS가 롤백 PR(로컬 브랜치)을 열어 diff를 확인하고 `main`에 squash merge한다 | 터미널의 `merged: PR #1 merge ...`, worker 로그의 답글 | 즉시 |
 | 4. deployer가 바뀐 `main`을 보고 v1으로 되돌린다 | `GET /api/auth/terms`가 200, Grafana 5xx가 0 | 승인 후 3초 |
 | 5. Loki 규칙 창(1분)이 지나면 알림이 풀리고 OPS가 해소 확인을 단다 | worker 로그의 `✅ 알림 해소 확인 · 롤백 merge 1분 뒤` | 승인 후 70초 안팎 |
 
@@ -99,7 +99,7 @@ AUTO_APPROVE=1 demo/scenarios/db-down.sh
 `demo/.env`를 만들면 스크립트가 읽습니다(`.env.example` 참고). 둘 다 비우면 가짜 LLM과 로그 출력입니다.
 
 - `OPENAI_API_KEY`가 있으면 `openai:gpt-4.1-mini`(분류), `openai:gpt-4.1`(원인 분석)을 씁니다. `LIGHT_MODEL`, `HEAVY_MODEL`로 바꿀 수 있습니다. 바꾼 뒤 `up.sh`를 다시 부릅니다.
-- `DISCORD_BOT_TOKEN`, `DISCORD_INCIDENT_CHANNEL_ID`, `DISCORD_APPROVER_ROLE_IDS`가 있으면 장애 채널에 실제 메시지가 가고 승인 봇(`ops-approvals`)도 뜹니다. 시나리오는 Enter 대신 버튼 클릭을 기다립니다. 롤백 PR 링크는 자리표시 주소라 눌러도 열리지 않습니다.
+- `DISCORD_BOT_TOKEN`, `DISCORD_INCIDENT_CHANNEL_ID`, `DISCORD_APPROVER_ROLE_IDS`가 있으면 장애 채널에 실제 메시지가 가고 승인 봇(`ops-approvals`)도 뜹니다. 시나리오는 Enter 대신 버튼 클릭을 기다립니다. 답글의 롤백 PR 링크는 자리표시 주소라 눌러도 열리지 않습니다.
 - Discord 없이 승인하는 명령은 `docker compose -p watchnyang-demo -f demo/compose.yaml exec ops-api python -m app.approvals approve <장애 ID> --by <이름>`입니다. 역할 확인 대신 OPS 컨테이너에 명령을 넣을 수 있는 권한을 승인 권한으로 보고, 조치 기록에 `cli:<이름>`으로 남깁니다. `CLI_APPROVAL_ENABLED=true`일 때만 되고, 데모 compose만 켭니다.
 
 ## 데모 시간 값과 운영 값

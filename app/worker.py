@@ -83,25 +83,14 @@ def emit_card(c: WorkerContainer, incident_id: str, channel: str, message_id: st
 
 
 
-def plan_rollback(c: WorkerContainer, job: AnalyzeJob, previous: dict) -> tuple[rollback.RollbackPR | None, str | None]:
-    """(열린 PR, 메시지에 남길 사유). PR 열기는 같은 branch 이름이라 다시 불러도 PR은 하나다."""
-    s = c.settings
-    plan = rollback.propose(job.incident, s.rollback_apps, timedelta(minutes=s.rollback_window_min))
-    if plan is None:
-        return None, None
-    if raw := previous.get("rollback_pr"):
-        return rollback.RollbackPR.model_validate(raw), None
-    if c.infra is None:
-        return None, "배포 직후 장애지만 GitHub App 설정이 없어 롤백 PR을 열지 않았다"
-    try:
-        pr = rollback.open_pr(c.infra, job.incident_id, job.incident, plan)
+def plan_rollback(c: WorkerContainer, job: AnalyzeJob) -> rollback.RollbackPlan | None:
+    """장애와 설정만 보고 정한다. 같은 메시지를 다시 처리해도 같은 제안이 나온다."""
+    plan = rollback.propose(job.incident, c.settings.rollback_apps, timedelta(minutes=c.settings.rollback_window_min))
+    if plan:
         c.events.emit(Event("inf.rollback.proposed", job.incident_id, key=f"rollback:{plan.app}",
-                            target=target_of(job), deploy=job.incident.deploy and job.incident.deploy.event_fields(),
-                            action={"type": "rollback", "pr": pr.number}))
-        return pr, None
-    except Exception as e:  # noqa: BLE001 - PR을 못 열어도 분석 메시지는 보낸다
-        log.exception("rollback PR for %s failed", job.incident_id)
-        return None, f"롤백 PR을 열지 못했다: {type(e).__name__}"
+                            target=target_of(job), deploy=job.incident.deploy.event_fields(),
+                            action={"type": "rollback"}))
+    return plan
 
 
 def process_analyze(c: WorkerContainer, msg_id: str, job: AnalyzeJob) -> dict:
@@ -132,18 +121,18 @@ def process_analyze(c: WorkerContainer, msg_id: str, job: AnalyzeJob) -> dict:
 
     emit_ai_steps(c, job, final)
     record = c.store.get(job.incident_id)
-    pr, note = plan_rollback(c, job, record.result)
+    plan = plan_rollback(c, job)
     c.store.set_status(
         job.incident_id, final["outcome"], report=final["report"],
         classification=final.get("classification", {}), root_cause=final.get("root_cause"),
         source=final.get("source"), fix=final.get("fix"), diff=final.get("diff"), impact=final.get("impact"),
         context_doc_ids=[d["doc_id"] for d in final.get("context_docs", [])], cost=final.get("cost", {}),
-        rollback_pr=pr.model_dump(mode="json") if pr else None, rollback_note=note, resumed_from=resumed_from,
+        rollback_plan=plan.model_dump(mode="json") if plan else None, resumed_from=resumed_from,
         error=final.get("error"),  # 예산 상한, LLM 미도달처럼 분석을 멈춘 사유. 보고서와 조회 화면이 읽는다
     )
     # 다시 처리한 큐 메시지가 Discord 메시지를 두 번 올리지 않게 한다. 게시와 기록 사이에 죽으면 두 번 갈 수 있다
     if not record.card_message_id:
-        message_id = c.discord.post(channel, cards.incident_card(job.incident_id, final, pr, c.settings.runbook_base_url, note))
+        message_id = c.discord.post(channel, cards.incident_card(job.incident_id, final, plan, c.settings.runbook_base_url))
         if message_id:
             c.store.set_card(job.incident_id, channel, message_id)
         emit_card(c, job.incident_id, channel, message_id)
@@ -153,7 +142,7 @@ def process_analyze(c: WorkerContainer, msg_id: str, job: AnalyzeJob) -> dict:
                         reason_code=final["outcome"], elapsed_sec=max(0, round(elapsed)),
                         ai={"spent_usd_micros": usd_micros(final.get("cost", {}).get("usd"))}))
     c.queue.ack(msg_id)
-    return {**final, "rollback_pr": pr, "rollback_note": note}
+    return {**final, "rollback_plan": plan}
 
 
 def process_resolved(c: WorkerContainer, msg_id: str, job: ResolvedJob) -> str | None:

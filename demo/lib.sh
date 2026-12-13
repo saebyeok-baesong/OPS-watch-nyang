@@ -46,7 +46,7 @@ wait_quiet() {
 # 장애 하나의 요약. 카드 원문은 ops-worker 로그의 [discord disabled] 줄에 있다
 show_incident() {
   dc exec -T ops-postgres psql -U ops -d watchnyang -xq -c "SELECT incident_id, display_id, alertname, status, category, needs_code_fix,
-    occurred_at, created_at AS accepted_at, finished_at AS card_at, result->'rollback_pr'->>'url' AS rollback_pr,
+    occurred_at, created_at AS accepted_at, finished_at AS card_at, result->'rollback_plan'->>'to_image' AS rollback_to,
     result->>'context_doc_ids' AS runbooks FROM inf_incident_info WHERE incident_id = '$1'"
   echo "--- 보고 ---"
   sql "SELECT report FROM inf_incident_info WHERE incident_id = '$1'"

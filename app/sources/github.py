@@ -1,4 +1,4 @@
-"""INFRA 레포를 GitHub App 자격으로 읽고 쓴다. 배포 이력 조회, 롤백 PR 열기, 승인된 PR merge.
+"""INFRA 레포. 배포 이력은 키 없이 읽고(공개 저장소), 승인된 롤백 PR은 롤백 App 자격으로 열고 merge한다.
 
 App 권한은 INFRA 레포 하나에 contents, pull requests 쓰기만 준다. git clone 없이 REST API만 쓴다.
 """
@@ -18,6 +18,7 @@ from app.deploys import ImagesFileError, Revision, parse_images, set_image
 
 log = logging.getLogger(__name__)
 API = "https://api.github.com"
+MERGE_ATTEMPTS, MERGE_WAIT_SEC = 5, 2
 
 
 class GitHubAppAuth:
@@ -66,11 +67,13 @@ def _pr(body: dict) -> PullRequest:
 
 
 class InfraRepo:
-    def __init__(self, repo: str, branch: str, images_path: str, auth: GitHubAppAuth, http: httpx.Client):
+    def __init__(self, repo: str, branch: str, images_path: str, auth: GitHubAppAuth | None, http: httpx.Client):
         self.repo, self.branch, self.path, self.auth, self.http = repo, branch, images_path, auth, http
+        # 커밋의 내용은 바뀌지 않는다. 키 없이는 시간당 60번만 읽을 수 있어 한 번 읽은 커밋은 다시 읽지 않는다
+        self._at_commit: dict[str, str] = {}
 
     def _call(self, method: str, url: str, **kwargs) -> httpx.Response:
-        headers = {"Authorization": f"Bearer {self.auth.token()}", "Accept": "application/vnd.github+json",
+        headers = {**({"Authorization": f"Bearer {self.auth.token()}"} if self.auth else {}), "Accept": "application/vnd.github+json",
                    "X-GitHub-Api-Version": "2022-11-28", **kwargs.pop("headers", {})}
         # 읽기(GET)만 다시 보낸다. 쓰기는 open_rollback_pr 가 이미 남은 단계만 하도록 짜여 있어 호출한 쪽이 다시 부른다
         return retry.call(lambda: self.http.request(method, f"/repos/{self.repo}{url}", headers=headers, **kwargs),
@@ -89,7 +92,9 @@ class InfraRepo:
         resp.raise_for_status()
         for c in resp.json():
             try:
-                images = parse_images(self._file(c["sha"])[0])
+                if c["sha"] not in self._at_commit:
+                    self._at_commit[c["sha"]] = self._file(c["sha"])[0]
+                images = parse_images(self._at_commit[c["sha"]])
             except ImagesFileError as e:
                 log.warning("images.yaml at %s skipped: %s", c["sha"][:7], e)
                 continue
@@ -135,18 +140,23 @@ class InfraRepo:
         return [PullFile(f["filename"], f["status"], f.get("patch")) for f in resp.json()]
 
     def merge(self, number: int, head_sha: str, title: str) -> tuple[bool, str]:
-        """head_sha가 다르면 GitHub가 거절한다. 제안 뒤 누가 PR에 커밋을 더했으면 merge하지 않는다."""
-        resp = self._call("PUT", f"/pulls/{number}/merge",
-                          json={"sha": head_sha, "merge_method": "squash", "commit_title": title})
+        """head_sha가 다르면 GitHub가 거절한다. 확인한 뒤 누가 PR에 커밋을 더했으면 merge하지 않는다."""
+        for _ in range(MERGE_ATTEMPTS):
+            resp = self._call("PUT", f"/pulls/{number}/merge",
+                              json={"sha": head_sha, "merge_method": "squash", "commit_title": title})
+            # 방금 연 PR은 GitHub가 충돌 여부를 계산하는 동안 405를 준다
+            if resp.status_code != 405:
+                break
+            time.sleep(MERGE_WAIT_SEC)
         if resp.status_code == 200:
             return True, resp.json().get("sha", "")
         return False, f"HTTP {resp.status_code}: {resp.json().get('message', resp.text)[:300]}"
 
 
-def make_infra_repo(settings) -> InfraRepo | None:
+def make_infra_repo(settings) -> InfraRepo:
     s = settings
-    if not (s.github_app_id and s.github_app_installation_id and s.github_app_private_key):
-        return None
     http = httpx.Client(base_url=API, timeout=10)
-    auth = GitHubAppAuth(s.github_app_id, s.github_app_installation_id, s.github_app_private_key, http)
+    auth = None
+    if s.github_app_private_key:
+        auth = GitHubAppAuth(s.github_app_id, s.github_app_installation_id, s.github_app_private_key, http)
     return InfraRepo(s.infra_repo, s.infra_branch, s.images_path, auth, http)

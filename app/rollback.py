@@ -1,5 +1,6 @@
-"""승인 후 조치. 허용된 조치는 하나뿐이다: INFRA `images.yaml`에서 앱 이미지를 직전 digest로 되돌리는 PR을 열고,
-승인 역할을 가진 사람이 Discord에서 승인하면 그 PR을 merge한다. Argo CD가 sync하고 self-heal은 켜 둔 채다.
+"""승인 후 조치. 허용된 조치는 하나뿐이다: 승인 역할을 가진 사람이 Discord에서 승인하면 INFRA `images.yaml`에서
+앱 이미지를 직전 digest로 되돌리는 PR을 열고 merge한다. Argo CD가 sync하고 self-heal은 켜 둔 채다.
+롤백 App 키는 승인 봇만 갖는다(SPEC contracts/images-yaml.md). worker는 되돌릴 이미지만 장애 기록에 남긴다.
 
 조치 대상과 이미지는 알림 라벨과 INFRA git 이력에서만 정한다. LLM 출력은 쓰지 않는다.
 """
@@ -15,6 +16,7 @@ from app.alerts import ALERT_KINDS
 from app.api_client import ApiUnavailable
 from app.deploys import ROLLBACK_MARK, ImagesFileError, parse_images
 from app.incident import Incident
+from app.sources.github import PullRequest
 
 log = logging.getLogger(__name__)
 ACTION = "rollback"
@@ -25,13 +27,6 @@ class RollbackPlan(BaseModel):
     from_image: str
     to_image: str
     deployed_at: datetime
-
-
-class RollbackPR(BaseModel):
-    plan: RollbackPlan
-    number: int
-    url: str
-    head_sha: str
 
 
 def short(image: str) -> str:
@@ -62,17 +57,16 @@ def pr_body(incident_id: str, inc: Incident, plan: RollbackPlan) -> str:
     return (f"장애 `{incident_id}` ({inc.alertname})가 배포 직후에 시작되어 직전 이미지로 되돌립니다.\n\n"
             f"- 앱: `{plan.app}`\n- 지금: `{plan.from_image}` (배포 {plan.deployed_at.isoformat()})\n"
             f"- 되돌릴 이미지: `{plan.to_image}`\n\n"
-            "Discord 장애 알림에서 승인 역할을 가진 사람이 승인하면 장애 대응 봇이 리뷰 없이 이 PR을 merge합니다. Discord 승인이 사람 리뷰입니다. 직접 merge하거나 닫아도 됩니다.")
+            "승인 역할을 가진 사람이 Discord 장애 알림에서 승인해 장애 대응 봇이 열고 merge합니다. Discord 승인이 사람 리뷰입니다.")
 
 
 def merge_title(plan: RollbackPlan, number: int) -> str:
     return f"ops: {plan.app} 롤백 {ROLLBACK_MARK} (#{number})"
 
 
-def open_pr(infra, incident_id: str, inc: Incident, plan: RollbackPlan) -> RollbackPR:
-    pr = infra.open_rollback_pr(branch_name(incident_id, plan.app), plan.app, plan.to_image, pr_title(plan),
-                                pr_body(incident_id, inc, plan))
-    return RollbackPR(plan=plan, number=pr.number, url=pr.url, head_sha=pr.head_sha)
+def open_pr(infra, incident_id: str, inc: Incident, plan: RollbackPlan) -> PullRequest:
+    return infra.open_rollback_pr(branch_name(incident_id, plan.app), plan.app, plan.to_image, pr_title(plan),
+                                  pr_body(incident_id, inc, plan))
 
 
 class Status(StrEnum):
@@ -83,6 +77,7 @@ class Status(StrEnum):
     ALREADY = "already"
     NOT_ALLOWED = "not_allowed"
     NO_PROPOSAL = "no_proposal"
+    NOT_CONFIGURED = "not_configured"   # 롤백 App 키가 없다
     UNKNOWN = "unknown"
     UNAVAILABLE = "unavailable"   # 통합 API 에 저장하지 못했다. merge 하지 않았다
 
@@ -91,7 +86,8 @@ class Status(StrEnum):
 class Approval:
     status: Status
     detail: str = ""
-    pr: RollbackPR | None = None
+    plan: RollbackPlan | None = None
+    pr: PullRequest | None = None
 
 
 def approve(store, infra, incident_id: str, approver: str, approver_roles: list[str], allowed_roles: list[str]) -> Approval:
@@ -104,44 +100,45 @@ def approve(store, infra, incident_id: str, approver: str, approver_roles: list[
         return Approval(Status.UNAVAILABLE, str(e))
     if record is None:
         return Approval(Status.UNKNOWN)
-    raw = record.result.get("rollback_pr")
-    if not raw or infra is None:
+    raw = record.result.get("rollback_plan")
+    if not raw:
         return Approval(Status.NO_PROPOSAL)
-    pr = RollbackPR.model_validate(raw)
+    if infra is None:
+        return Approval(Status.NOT_CONFIGURED)
+    plan = RollbackPlan.model_validate(raw)
     try:
-        if not store.start_action(incident_id, ACTION, pr.plan.app, approver):
-            return Approval(Status.ALREADY, pr=pr)
+        if not store.start_action(incident_id, ACTION, plan.app, approver):
+            return Approval(Status.ALREADY, plan=plan)
     except ApiUnavailable as e:
-        return Approval(Status.UNAVAILABLE, str(e), pr)
+        return Approval(Status.UNAVAILABLE, str(e), plan)
 
-    status, detail = _merge(infra, pr)
+    result = _execute(infra, incident_id, record.incident, plan)
     try:
-        store.finish_action(incident_id, ACTION, status, detail[-4000:])
+        store.finish_action(incident_id, ACTION, result.status, result.detail[-4000:])
     except ApiUnavailable:
-        log.exception("%s 롤백 결과(%s)를 저장하지 못했다", incident_id, status)
-    return Approval(status, detail, pr)
+        log.exception("%s 롤백 결과(%s)를 저장하지 못했다", incident_id, result.status)
+    return result
 
 
-def _merge(infra, pr: RollbackPR) -> tuple[Status, str]:
+def _execute(infra, incident_id: str, inc: Incident, plan: RollbackPlan) -> Approval:
+    pr = None
     try:
-        now = infra.current_images().get(pr.plan.app)
-        if now != pr.plan.from_image:
-            return Status.STALE, f"제안 뒤 {pr.plan.app} 이미지가 바뀌었다(제안 {short(pr.plan.from_image)}, 지금 {short(now or '-')}). merge하지 않았다"
-        current = infra.pull(pr.number)
-        if current.merged:
-            return Status.MERGED, f"PR #{pr.number}은 이미 merge되어 있다"
-        if current.state != "open":
-            return Status.STALE, f"PR #{pr.number}이 닫혀 있다. merge하지 않았다"
-        if current.head_sha != pr.head_sha:
-            return Status.STALE, f"제안 뒤 PR #{pr.number}에 커밋이 더해졌다. merge하지 않았다"
-        if problem := diff_problem(pr.plan, current.base_ref, infra.pull_files(pr.number), infra.branch, infra.path):
-            return Status.REJECTED, f"PR #{pr.number}: {problem}. merge하지 않았다"
-        ok, detail = infra.merge(pr.number, pr.head_sha, merge_title(pr.plan, pr.number))
+        now = infra.current_images().get(plan.app)
+        if now != plan.from_image:
+            return Approval(Status.STALE, f"제안 뒤 {plan.app} 이미지가 바뀌었다(제안 {short(plan.from_image)}, 지금 {short(now or '-')}). merge하지 않았다", plan)
+        pr = infra.pull(open_pr(infra, incident_id, inc, plan).number)
+        if pr.merged:
+            return Approval(Status.MERGED, f"PR #{pr.number}은 이미 merge되어 있다", plan, pr)
+        if pr.state != "open":
+            return Approval(Status.STALE, f"PR #{pr.number}이 닫혀 있다. merge하지 않았다", plan, pr)
+        if problem := diff_problem(plan, pr.base_ref, infra.pull_files(pr.number), infra.branch, infra.path):
+            return Approval(Status.REJECTED, f"PR #{pr.number}: {problem}. merge하지 않았다", plan, pr)
+        ok, detail = infra.merge(pr.number, pr.head_sha, merge_title(plan, pr.number))
     except Exception as e:  # noqa: BLE001 - 실패도 조치 기록과 회신으로 남긴다
-        return Status.FAILED, repr(e)
+        return Approval(Status.FAILED, repr(e), plan, pr)
     if ok:
-        return Status.MERGED, f"PR #{pr.number} merge {detail[:7]}. Argo CD sync 뒤 {short(pr.plan.to_image)}로 돌아간다"
-    return Status.FAILED, detail
+        return Approval(Status.MERGED, f"PR #{pr.number} merge {detail[:7]}. Argo CD sync 뒤 {short(plan.to_image)}로 돌아간다", plan, pr)
+    return Approval(Status.FAILED, detail, plan, pr)
 
 
 def _changed_lines(patch: str) -> tuple[list[str], list[str]]:
