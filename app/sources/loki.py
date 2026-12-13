@@ -11,6 +11,8 @@ import httpx
 
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 LOOKBACK = timedelta(minutes=5)
+EVENT_LOOKBACK = timedelta(hours=1)  # Pod 알림은 15분 이어진 뒤에 온다. 처음 실패한 이벤트까지 본다
+EVENT_LINES = 1000
 COUNT_MAX = timedelta(hours=1)  # 오래 열린 알림이라도 세는 범위는 최근 1시간
 PAGE = 5000  # Loki 기본 max_entries_limit_per_query
 
@@ -88,6 +90,15 @@ class LokiClient:
                 rid = data.get("request_id")
                 return LoggedException(exc, rid if rid and rid != "-" else None)
         return None
+
+    def pod_events(self, namespace: str, pod: str, since: datetime, until: datetime, limit: int = 10) -> list[str]:
+        """최근 이벤트를 시간순으로 `사유: 메시지` 한 줄씩. 같은 이벤트가 되풀이되면 Alloy가 그때마다 한 줄을 남겨서 마지막 것만 센다."""
+        query = f'{{namespace="{namespace}", job="kube-events"}} | json | name="{pod}"'
+        newest: dict[str, None] = {}
+        for line in self._range(query, to_ns(since - EVENT_LOOKBACK), to_ns(until), EVENT_LINES, "backward"):
+            event = json.loads(line.text)
+            newest.setdefault(f"{event.get('reason', '?')}: {event.get('msg', '').strip()}"[:300])
+        return list(newest)[:limit][::-1]
 
     def pod_tail(self, namespace: str, pod: str, since: datetime, until: datetime, limit: int = 40) -> str | None:
         """CrashLoop, OOMKilled 알림은 문구가 한 줄뿐이다. 죽기 직전 로그가 분류 근거가 된다."""

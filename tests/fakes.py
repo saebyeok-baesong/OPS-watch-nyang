@@ -1,4 +1,4 @@
-"""경계 밖 시스템(GitHub, Discord, Loki, Kubernetes)의 가짜. HTTP 경계에서 바꿔 끼워 실제 클라이언트 코드를 그대로 지나가게 한다."""
+"""경계 밖 시스템(GitHub, Discord, Loki)의 가짜. HTTP 경계에서 바꿔 끼워 실제 클라이언트 코드를 그대로 지나가게 한다."""
 import base64
 import difflib
 import hashlib
@@ -9,7 +9,6 @@ from datetime import datetime, timedelta, timezone
 import httpx
 
 from app.sources.github import GitHubAppAuth, InfraRepo
-from app.sources.kube import Kube
 from app.sources.loki import LokiClient
 
 OWNER, REPO = "saebyeok-baesong", "INFRA-watch-nyang"
@@ -161,7 +160,7 @@ TRACE = ('Traceback (most recent call last):\n  File "/app/app/api/routes/orders
 REQUEST_ID = "3f2c9a7b1e4d4c5fa0b1c2d3e4f5a6b7"
 
 
-def loki(exc_lines: list[dict] | None = None, pod_lines: list[str] | None = None, fail: bool = False, access_5xx: int = 0):
+def loki(exc_lines: list[dict] | None = None, pod_lines: list[str] | None = None, events: list[dict] | None = None, fail: bool = False, access_5xx: int = 0):
     seen: list[str] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -172,19 +171,17 @@ def loki(exc_lines: list[dict] | None = None, pod_lines: list[str] | None = None
         if request.url.path.endswith("/query"):
             n = len(exc_lines or []) if "app.error" in query else access_5xx
             return httpx.Response(200, json={"data": {"result": [{"metric": {}, "value": [1795000000, str(n)]}]}})
-        lines = [json.dumps(x) for x in exc_lines or []] if "app.error" in query else list(pod_lines or [])
+        if "app.error" in query:
+            lines = [json.dumps(x) for x in exc_lines or []]
+        elif "kube-events" in query:
+            lines = [json.dumps(x) for x in events or []]
+        else:
+            lines = list(pod_lines or [])
         base = 1795000000000000000
         values = [[str(base + i), line] for i, line in enumerate(lines)]
         return httpx.Response(200, json={"data": {"result": [{"stream": {}, "values": values}]}})
 
     return LokiClient("http://loki", transport=httpx.MockTransport(handle)), seen
-
-
-def kube(events: list[dict]) -> Kube:
-    def handle(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"items": events})
-
-    return Kube(httpx.Client(base_url="https://k8s", transport=httpx.MockTransport(handle)))
 
 
 # SERVICE 레포 backend의 축소판. TRACE가 가리키는 orders.py 88번째 줄에서 0으로 나눈다

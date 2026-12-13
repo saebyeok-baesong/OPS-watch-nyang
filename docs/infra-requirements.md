@@ -8,7 +8,7 @@ OPS 이미지 하나를 INFRA `gitops/`에서 세 Deployment와 마이그레이�
 
 | 이름 | 명령 | 개수 | 쿠버네티스 권한 | 바깥으로 나가는 연결 |
 | --- | --- | --- | --- | --- |
-| api | 이미지 기본 명령(`uvicorn app.main:app --host 0.0.0.0 --port 8000`) | 1개 이상 | `maemusae` namespace의 `events` get, list | Loki, Kubernetes API, `api.github.com`, Redis, RDS ops |
+| api | 이미지 기본 명령(`uvicorn app.main:app --host 0.0.0.0 --port 8000`) | 1개 이상 | 없음 | Loki, `api.github.com`, Redis, RDS ops |
 | worker | `python -m app.worker` | 2개 권장 | 없음(`automountServiceAccountToken: false`) | api, Loki, `api.openai.com`, `discord.com`, `api.github.com`, S3, Redis, RDS ops(읽기, 체크포인트) |
 | approvals | `python -m app.approvals` | 1개, `strategy: Recreate` | 없음 | api, `gateway.discord.gg`(wss), `discord.com`, `api.github.com` |
 | migrate | `python -m app.db` | Argo CD PreSync Job | 없음 | RDS ops |

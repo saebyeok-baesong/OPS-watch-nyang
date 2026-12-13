@@ -16,7 +16,6 @@ flowchart LR
     end
     AM -->|webhook, Bearer| HOOK[api<br/>3 접수]
     HOOK -->|근거 조회| LOKI
-    HOOK -->|Pod 이벤트| K8S[Kubernetes API]
     HOOK -->|images.yaml 이력| INFRA[(INFRA 레포)]
     HOOK -->|XADD| Q[(Redis Streams)]
     Q --> W[worker<br/>4 분석 LangGraph]
@@ -64,7 +63,7 @@ flowchart LR
 | `app/llm/` | 모델 분리와 응답 캐시(`router.py`), 비용과 예산(`cost.py`), 프롬프트, 출력 스키마, 가짜 LLM |
 | `app/rag/` | 문단 경계 청킹, 임베딩 캐시, 증분 수집, 메타데이터 필터 + 벡터 + 키워드(RRF) 검색 |
 | `app/analysis/` | 코드 근거 자르기(`code_context.py`), diff 분석(`diff.py`), 영향 범위(`impact.py`). 지금은 Python(api, SERVICE `backend/`)만 본다 |
-| `app/sources/` | 바깥 시스템 클라이언트. Loki, Kubernetes 이벤트, GitHub App(INFRA 롤백, SERVICE 코드 읽기), 로컬 데모용 git 저장소(`local_git.py`) |
+| `app/sources/` | 바깥 시스템 클라이언트. Loki(로그, Pod 이벤트), GitHub App(INFRA 롤백, SERVICE 코드 읽기), 로컬 데모용 git 저장소(`local_git.py`) |
 | `app/discord/` | Discord REST 클라이언트와 메시지 빌더 |
 | `app/security/` | 도구별 파서(Trivy, gitleaks, kube-bench), S3 스캔 결과 가져오기(`scans.py`), security 스키마 저장, 일일 보고 |
 | `app/core/` | 에러 지문, Redis Streams 큐, 장애 저장소 |
