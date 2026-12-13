@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 보안 일일 보고(선택 시나리오): 예시 Trivy, gitleaks, kube-bench 결과를 넣고 오늘 보고를 바로 만든다.
-# 결과: security DB에 결과가 쌓이고 보안 채널(또는 worker 로그)에 오늘 보고가 올라간다
+# 결과: security 스키마에 결과가 쌓이고 보안 채널(또는 worker 로그)에 오늘 보고가 올라간다
 . "$(dirname "$0")/../lib.sh"
 
 for source in trivy gitleaks kube-bench; do
@@ -12,7 +12,7 @@ for source in trivy gitleaks kube-bench; do
 done
 
 say "오늘 보고 기록을 지우고, 보고 시각을 0시(KST)로 바꿔 worker를 다시 띄웁니다"
-dc exec -T ops-postgres psql -U ops -d security -qc \
+dc exec -T ops-postgres psql -U ops -d watchnyang -qc \
   "DELETE FROM security_reports WHERE report_date = (now() AT TIME ZONE 'Asia/Seoul')::date"
 SECURITY_REPORT_HOUR_KST=0 dc up -d ops-worker
 wait_for "보안 보고" 180 sh -c "docker compose -p watchnyang-demo logs ops-worker | grep 'security report .* posted'"

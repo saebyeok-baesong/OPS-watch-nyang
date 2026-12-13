@@ -1,4 +1,4 @@
-"""security DB 첫 스키마. 스캔 실행, 결과(비밀값 없음), 일일 보고.
+"""security 스키마 첫 스키마. 스캔 실행, 결과(비밀값 없음), 일일 보고.
 
 Revision ID: s0001
 Revises:

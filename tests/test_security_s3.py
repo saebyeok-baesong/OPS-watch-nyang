@@ -27,7 +27,7 @@ def upload(s3, key: str, body) -> None:
 
 
 def rows(c, sql: str) -> list[dict]:
-    with c.security_db.connection() as conn:
+    with c.db.connection() as conn:
         return conn.execute(sql).fetchall()
 
 

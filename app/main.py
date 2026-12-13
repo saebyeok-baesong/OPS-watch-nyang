@@ -1,7 +1,7 @@
 """Webhook API(3단계 접수). Alertmanager 알림과 보안 스캔 결과를 받는다.
 
 알림은 근거(스택트레이스, Pod 로그와 이벤트, 직전 배포)를 붙여 큐에 넣고 바로 202를 돌려준다.
-보안 결과는 비밀값을 버리고 security DB에 쌓는다. 요약은 워커가 하루에 한 번 한다.
+보안 결과는 비밀값을 버리고 security 스키마에 쌓는다. 요약은 워커가 하루에 한 번 한다.
 실행: uvicorn app.main:app
 """
 import hmac
@@ -106,9 +106,8 @@ def create_app(container: Container | None = None) -> FastAPI:
     @app.get("/healthz")
     def healthz(c: Container = Depends(get_container)) -> dict:
         c.redis.ping()
-        for pool in (c.db, c.security_db):
-            with pool.connection() as conn:
-                conn.execute("SELECT 1")
+        with c.db.connection() as conn:
+            conn.execute("SELECT 1")
         return {"status": "ok"}
 
     @app.get("/metrics", include_in_schema=False)

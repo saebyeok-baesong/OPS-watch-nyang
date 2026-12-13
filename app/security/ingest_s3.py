@@ -1,4 +1,4 @@
-"""GitHub Actions 보안 스캔 결과를 S3에서 가져와 security DB에 넣는다(SPEC contracts/security-scan-upload.md).
+"""GitHub Actions 보안 스캔 결과를 S3에서 가져와 security 스키마에 넣는다(SPEC contracts/security-scan-upload.md).
 
 러너는 클러스터 밖이라 ClusterIP api에 닿지 않는다. 그래서 CI는 도구 JSON을 S3에 올리고, 클러스터 안 CronJob이 가져온다.
 이미 넣은 키는 security_scan_objects에 남아 있어 몇 번을 돌려도 결과가 같다.

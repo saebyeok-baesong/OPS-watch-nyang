@@ -22,7 +22,7 @@ now() { date +%s; }
 image_ref() { echo "watchnyang-api@$(docker image inspect -f '{{.Id}}' "watchnyang-api:$1")"; }
 running_image() { docker inspect -f '{{.Image}}' watchnyang-api 2>/dev/null || true; }
 gitops() { dc exec -T deployer gitops.sh "$@"; }
-sql() { dc exec -T ops-postgres psql -U ops -d incident -tAq -F ' | ' -c "$1"; }
+sql() { dc exec -T ops-postgres psql -U ops -d watchnyang -tAq -F ' | ' -c "$1"; }
 
 # wait_for <설명> <초> <명령...>: 명령이 빈 문자열이 아닌 값을 내면 그 값을 찍고 끝난다
 wait_for() {
@@ -45,7 +45,7 @@ wait_quiet() {
 
 # 장애 하나의 요약. 카드 원문은 ops-worker 로그의 [discord disabled] 줄에 있다
 show_incident() {
-  dc exec -T ops-postgres psql -U ops -d incident -xq -c "SELECT incident_id, display_id, alertname, status, category, needs_code_fix,
+  dc exec -T ops-postgres psql -U ops -d watchnyang -xq -c "SELECT incident_id, display_id, alertname, status, category, needs_code_fix,
     occurred_at, created_at AS accepted_at, finished_at AS card_at, result->'rollback_pr'->>'url' AS rollback_pr,
     result->>'context_doc_ids' AS runbooks FROM inf_incident_info WHERE incident_id = '$1'"
   echo "--- 보고 ---"

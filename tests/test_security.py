@@ -43,7 +43,7 @@ def send(c, source, target, report):
 def test_secret_values_never_reach_the_database(container):
     assert send(container, "gitleaks", "SERVICE-maemusae", GITLEAKS).json()["findings"] == 1
     send(container, "trivy", "api", TRIVY)
-    with container.security_db.connection() as conn:
+    with container.db.connection() as conn:
         dump = str(conn.execute("SELECT * FROM security_findings").fetchall()) + str(conn.execute("SELECT * FROM security_runs").fetchall())
     assert SECRET not in dump and "AKIA" not in dump
 
@@ -59,7 +59,7 @@ def test_security_endpoint_auth_and_shape(container):
 def test_same_finding_twice_is_one_row(container):
     send(container, "trivy", "api", TRIVY)
     send(container, "trivy", "api", TRIVY)
-    with container.security_db.connection() as conn:
+    with container.db.connection() as conn:
         assert conn.execute("SELECT count(*) AS n FROM security_findings").fetchone()["n"] == 3
         assert conn.execute("SELECT count(*) AS n FROM security_runs").fetchone()["n"] == 2
 
@@ -104,6 +104,6 @@ def test_stale_claim_is_taken_over(container):
     day = NOW.date()
     assert container.security.claim_report(day)
     assert not container.security.claim_report(day)
-    with container.security_db.connection() as conn:
+    with container.db.connection() as conn:
         conn.execute("UPDATE security_reports SET claimed_at = now() - interval '31 minutes'")
     assert container.security.claim_report(day), "만들다 죽은 워커의 몫은 30분 뒤 다른 워커가 가져간다"

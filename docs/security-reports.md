@@ -1,6 +1,6 @@
 # 보안 결과를 보내는 방법
 
-보안 결과가 들어오는 길은 둘입니다. 클러스터 밖 GitHub Actions(Trivy, gitleaks)는 S3에 올리고, 클러스터 안 kube-bench Job은 OPS api로 바로 보냅니다. OPS는 비밀값을 버리고 security DB에 쌓은 뒤, 매일 `SECURITY_REPORT_HOUR_KST`(기본 9시)에 지난 24시간을 요약해 보안 채널에 올립니다.
+보안 결과가 들어오는 길은 둘입니다. 클러스터 밖 GitHub Actions(Trivy, gitleaks)는 S3에 올리고, 클러스터 안 kube-bench Job은 OPS api로 바로 보냅니다. OPS는 비밀값을 버리고 security 스키마에 쌓은 뒤, 매일 `SECURITY_REPORT_HOUR_KST`(기본 9시)에 지난 24시간을 요약해 보안 채널에 올립니다.
 
 | 보내는 쪽 | 도구 | 경로 |
 | --- | --- | --- |

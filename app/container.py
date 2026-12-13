@@ -30,11 +30,7 @@ class Container:
 
     @cached_property
     def db(self):
-        return make_pool(self.settings.database_url)
-
-    @cached_property
-    def security_db(self):
-        return make_pool(self.settings.security_database_url)
+        return make_pool(self.settings)
 
     @cached_property
     def queue(self) -> IncidentQueue:
@@ -56,7 +52,7 @@ class Container:
 
     @cached_property
     def security(self) -> SecurityStore:
-        return SecurityStore(self.security_db)
+        return SecurityStore(self.db)
 
     @cached_property
     def embedder(self) -> CachedEmbedder:
