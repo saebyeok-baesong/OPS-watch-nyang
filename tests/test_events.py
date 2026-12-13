@@ -42,7 +42,7 @@ def test_code_bug_incident_leaves_its_timeline(evidence, webhook, github, capsys
     rc = by_name["inf.ai.root_cause_analyzed"]
     assert (rc["entry_type"], rc["filter_group"], rc["actor_label"], rc["model"]) == ("ai_step", "ai", "AI 고성능 모델", "fake:heavy")
     assert rc["llm_call_id"] == rc["detail_body"]["infra"]["ai"]["llm_call_id"]
-    assert by_name["inf.rollback.proposed"]["detail_body"]["infra"]["action"]["pr"] == github.pulls[0]["number"]
+    assert by_name["inf.rollback.proposed"]["detail_body"]["infra"]["action"]["type"] == "rollback"
     closed = by_name["inf.incident.closed"]["detail_body"]
     started = datetime.fromisoformat(webhook["alerts"][0]["startsAt"])
     assert closed["infra"]["elapsed_sec"] == pytest.approx((datetime.now(timezone.utc) - started).total_seconds(), abs=60)
@@ -85,7 +85,7 @@ def test_resolved_alert_is_on_the_timeline(evidence, webhook):  # noqa: F811
 
 
 def test_clicks_are_recorded_with_a_pseudonym(system, github):
-    with_proposal(system, github)
+    with_proposal(system)
     handle_click(system.approvals, "inc1", "U-DEV", ["R-FULLSTACK"], "C", "M")
     handle_click(system.approvals, "inc1", "U-ALICE", [INFRA_ROLE], "C", "M")
     rows = history(system, "inc1")

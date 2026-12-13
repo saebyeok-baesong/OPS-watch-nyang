@@ -19,6 +19,7 @@ PRIVATE_REPLIES = {
     Status.NOT_ALLOWED: "승인 권한이 없습니다. 승인 역할이 필요합니다.",
     Status.UNKNOWN: "장애 기록을 찾지 못했습니다.",
     Status.NO_PROPOSAL: "이 장애에는 실행할 수 있는 조치가 없습니다.",
+    Status.NOT_CONFIGURED: "롤백 App 키가 없어 되돌리지 못합니다. INFRA images.yaml을 직접 되돌려 주세요.",
     Status.ALREADY: "이미 승인되어 실행했거나 실행 중인 조치입니다.",
     Status.UNAVAILABLE: "승인을 저장하지 못해 롤백하지 않았습니다. 잠시 뒤 다시 눌러 주세요.",
 }
@@ -29,6 +30,7 @@ PUBLIC_TITLE = {Status.MERGED: "✅ 롤백 PR merge", Status.FAILED: "❌ 롤백
 
 # 승인 결과 -> reason_code. MERGED 는 사유가 없다
 REASON = {Status.NOT_ALLOWED: "not_allowed", Status.UNKNOWN: "unknown_incident", Status.NO_PROPOSAL: "no_proposal",
+          Status.NOT_CONFIGURED: "not_configured",
           Status.ALREADY: "already", Status.STALE: "stale", Status.REJECTED: "diff_problem", Status.FAILED: "merge_failed",
           Status.UNAVAILABLE: "not_saved"}
 
@@ -61,9 +63,10 @@ def _announce(c: ApprovalsContainer, result: Approval, approver: str, channel_id
         return PRIVATE_REPLIES[result.status]
     # 버튼을 지워 같은 메시지에서 다시 누르지 않게 한다. 다시 눌러도 actions의 unique 제약이 막는다
     c.discord.edit(channel_id, message_id, {"components": []})
-    p = result.pr.plan
+    p = result.plan
+    link = f" · [INFRA PR #{result.pr.number}]({result.pr.url})" if result.pr else ""
     text = (f"{PUBLIC_TITLE[result.status]} · `{p.app}` `{short(p.from_image)}` -> `{short(p.to_image)}` "
-            f"· 승인 {approver} · [INFRA PR #{result.pr.number}]({result.pr.url})\n{result.detail}")
+            f"· 승인 {approver}{link}\n{result.detail}")
     c.discord.post(channel_id, cards.reply(text), reply_to=message_id)
     return ""
 

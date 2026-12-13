@@ -50,16 +50,13 @@ def test_rollback_pr_changes_only_the_app_line_and_is_idempotent(system, github)
     assert github.tokens_issued == 1, "설치 토큰은 만료 전까지 재사용한다"
 
 
-def with_proposal(c, github, incident_id="inc1"):
-    inc = incident()
-    c.api.store.create(incident_id, "fp", inc)
-    pr = rollback.open_pr(c.infra, incident_id, inc, PLAN)
-    c.api.store.set_status(incident_id, "analyzed", None, {"rollback_pr": pr.model_dump(mode="json")})
-    return pr
+def with_proposal(c, incident_id="inc1"):
+    c.api.store.create(incident_id, "fp", incident())
+    c.api.store.set_status(incident_id, "analyzed", None, {"rollback_plan": PLAN.model_dump(mode="json")})
 
 
 def test_approval_merges_once_and_records_the_action(system, github):
-    with_proposal(system, github)
+    with_proposal(system)
     first = approve(system.approvals.store, system.infra, "inc1", "U-ALICE", [INFRA_ROLE], [INFRA_ROLE])
     second = approve(system.approvals.store, system.infra, "inc1", "U-BOB", [INFRA_ROLE], [INFRA_ROLE])
 
@@ -69,10 +66,39 @@ def test_approval_merges_once_and_records_the_action(system, github):
     [action] = system.api.store.actions("inc1")
     assert (action["action"], action["target"], action["approver"], action["status"]) == ("rollback", "api", "U-ALICE", "merged")
     assert [m for m, p in github.calls if p.endswith("/merge")] == ["PUT"], "merge는 한 번"
+    assert first.pr.url.endswith("/INFRA-watch-nyang/pull/1") and len(github.pulls) == 1
+
+
+def test_proposal_does_not_touch_github_until_someone_approves(system, github):
+    with_proposal(system)
+    assert github.pulls == [] and list(github.branches) == ["main"]
+
+
+def test_merge_waits_while_github_computes_mergeability(system, github, monkeypatch):
+    from app.sources import github as source
+
+    monkeypatch.setattr(source, "MERGE_WAIT_SEC", 0)
+    github.merge_not_ready = 2
+    with_proposal(system)
+    assert approve(system.approvals.store, system.infra, "inc1", "U-ALICE", [INFRA_ROLE], [INFRA_ROLE]).status == Status.MERGED
+
+
+def test_without_the_app_key_history_is_read_but_approval_changes_nothing(system, github):
+    from app.deploys import deploy_from_history
+
+    infra = github.repo(None)
+    assert deploy_from_history("api", infra.history(20)).previous == image("api", "a1")
+    reads = len(github.calls)
+    assert deploy_from_history("api", infra.history(20)).previous == image("api", "a1")
+    assert len(github.calls) == reads + 1, "이미 읽은 커밋은 다시 읽지 않는다"
+
+    with_proposal(system)
+    assert approve(system.approvals.store, None, "inc1", "U-ALICE", [INFRA_ROLE], [INFRA_ROLE]).status == Status.NOT_CONFIGURED
+    assert system.api.store.actions("inc1") == [], "키를 넣은 뒤 다시 승인할 수 있다"
 
 
 def test_after_the_bot_rollback_the_next_incident_is_not_rolled_back_again(system, github):
-    with_proposal(system, github)
+    with_proposal(system)
     approve(system.approvals.store, system.infra, "inc1", "U-ALICE", [INFRA_ROLE], [INFRA_ROLE])
     from app.deploys import deploy_from_history
 
@@ -83,7 +109,7 @@ def test_after_the_bot_rollback_the_next_incident_is_not_rolled_back_again(syste
 
 
 def test_non_infra_member_cannot_approve(system, github):
-    with_proposal(system, github)
+    with_proposal(system)
     assert approve(system.approvals.store, system.infra, "inc1", "U-DEV", ["R-FULLSTACK"], [INFRA_ROLE]).status == Status.NOT_ALLOWED
     assert approve(system.approvals.store, system.infra, "inc1", "U-ANY", [INFRA_ROLE], []).status == Status.NOT_ALLOWED, \
         "승인 역할을 설정하지 않으면 아무도 승인하지 못한다"
@@ -91,7 +117,7 @@ def test_non_infra_member_cannot_approve(system, github):
 
 
 def test_approval_refuses_when_the_image_moved_after_the_proposal(system, github):
-    with_proposal(system, github)
+    with_proposal(system)
     from tests.fakes import images_yaml
 
     github.commit("main", images_yaml(web=image("web", "w1"), api=image("api", "a3")), "deploy(api): a3", datetime.now(timezone.utc))
@@ -101,12 +127,20 @@ def test_approval_refuses_when_the_image_moved_after_the_proposal(system, github
     assert system.api.store.actions("inc1")[0]["status"] == "stale"
 
 
-def test_approval_refuses_when_someone_pushed_to_the_pr(system, github):
-    pr = with_proposal(system, github)
-    head = github.branches["ops/rollback-inc1-api"][0]
-    github.commit("ops/rollback-inc1-api", head.text + "# 손으로 고침\n", "fix", datetime.now(timezone.utc))
+def test_approval_refuses_when_someone_pushes_while_the_pr_is_checked(system, github, monkeypatch):
+    with_proposal(system)
+    real_files = system.infra.pull_files
+
+    def push_after_check(number):
+        files = real_files(number)
+        head = github.branches["ops/rollback-inc1-api"][0]
+        github.commit("ops/rollback-inc1-api", head.text + "# 손으로 고침\n", "fix", datetime.now(timezone.utc))
+        return files
+
+    monkeypatch.setattr(system.infra, "pull_files", push_after_check)
     result = approve(system.approvals.store, system.infra, "inc1", "U-ALICE", [INFRA_ROLE], [INFRA_ROLE])
-    assert result.status == Status.STALE and f"#{pr.number}" in result.detail
+    assert result.status == Status.FAILED and "Head branch was modified" in result.detail
+    assert parse_images(github.main_images_text())["api"] == image("api", "a2")
 
 
 def test_incident_without_proposal(system):
@@ -127,7 +161,7 @@ def test_any_of_the_configured_team_roles_can_approve(monkeypatch):
 
 @pytest.mark.parametrize("member_roles", [["R-FULLSTACK"], ["R-OTHER", "R-SECURITY"]])
 def test_member_with_any_approver_role_merges(system, github, member_roles):
-    with_proposal(system, github)
+    with_proposal(system)
     result = approve(system.approvals.store, system.infra, "inc1", "U", member_roles, ["R-FULLSTACK", "R-INFRA", "R-SECURITY"])
     assert result.status == Status.MERGED
 
@@ -139,7 +173,7 @@ def leftover_branch(github, text: str) -> None:
 
 
 def test_pr_touching_another_file_is_not_merged(system, github):
-    with_proposal(system, github)
+    with_proposal(system)
     github.extra_files["ops/rollback-inc1-api"] = [("gitops/security/networkpolicy.yaml", "modified")]
     result = approve(system.approvals.store, system.infra, "inc1", "U-ALICE", [INFRA_ROLE], [INFRA_ROLE])
     assert result.status == Status.REJECTED and "gitops/security/networkpolicy.yaml" in result.detail
@@ -152,7 +186,7 @@ def test_pr_changing_two_lines_is_not_merged(system, github):
     from tests.fakes import images_yaml
 
     leftover_branch(github, images_yaml(web=image("web", "evil"), api=image("api", "a1")))
-    with_proposal(system, github)
+    with_proposal(system)
     result = approve(system.approvals.store, system.infra, "inc1", "U-ALICE", [INFRA_ROLE], [INFRA_ROLE])
     assert result.status == Status.REJECTED and "한 줄이 아니다" in result.detail
     assert parse_images(github.main_images_text())["web"] == image("web", "w1")
@@ -175,7 +209,8 @@ def test_diff_must_be_exactly_the_planned_line():
 
 
 def test_pr_not_targeting_main_is_not_merged(system, github):
-    with_proposal(system, github)
+    with_proposal(system)
+    rollback.open_pr(system.infra, "inc1", incident(), PLAN)
     github.pulls[0]["base"] = "release"
     github.branches["release"] = list(github.branches["main"])
     result = approve(system.approvals.store, system.infra, "inc1", "U-ALICE", [INFRA_ROLE], [INFRA_ROLE])

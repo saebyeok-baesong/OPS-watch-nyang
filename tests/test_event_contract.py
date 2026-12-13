@@ -11,12 +11,12 @@ from app.alerts import Alert
 from app.approvals import handle_click, record_click
 from app.events import Event, error_code
 from app.main import alert_fields, create_app
-from app.rollback import Approval, Status
+from app.rollback import Approval, Status, open_pr
 from app.worker import emit_card, process_analyze
 from tests.conftest import INFRA_ROLE, TOKEN, format_errors
 from tests.test_events import history, lines
 from tests.test_pipeline import drain, evidence, post  # noqa: F401 - evidence 는 fixture
-from tests.test_rollback import with_proposal
+from tests.test_rollback import PLAN, incident, with_proposal
 
 
 def payloads(c, incident_id: str) -> dict[str, dict]:
@@ -62,8 +62,9 @@ def test_failures_use_the_common_shape(system, webhook, monkeypatch):
 
 
 def test_refused_rollback_uses_the_common_shape(system, github):
-    pr = with_proposal(system, github)
-    record_click(system.approvals, "inc1", "U-ALICE", Approval(Status.REJECTED, "다른 파일도 바뀌었다", pr))
+    with_proposal(system)
+    pr = open_pr(system.infra, "inc1", incident(), PLAN)
+    record_click(system.approvals, "inc1", "U-ALICE", Approval(Status.REJECTED, "다른 파일도 바뀌었다", PLAN, pr))
     refused = payloads(system, "inc1")["inf.rollback.refused"]
     assert refused["infra"]["action"] == {"type": "rollback", "result": "rejected", "pr": pr.number}
     assert refused["infra"]["reason_code"] == "diff_problem"

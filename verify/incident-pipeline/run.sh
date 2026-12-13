@@ -22,20 +22,21 @@ fi
 # 상수 기본값: MaxFaults 2, 나머지 FALSE, Mutation "none"
 CHECKS=(
   # 지키는 약속: 주입한 장애가 있어도 통과해야 한다
-  "S1-worker-crash|pass|TypeOK CardOnce ButtonWorks|PRFails=TRUE"
-  "S2-double-click|pass|TypeOK ExecuteOnce|Partition=TRUE PRFails=TRUE ApproverCrash=TRUE CrashAfterPost=TRUE"
+  "S1-worker-crash|pass|TypeOK CardOnce ButtonWorks|"
+  "S2-double-click|pass|TypeOK ExecuteOnce|Partition=TRUE ApproverCrash=TRUE CrashAfterPost=TRUE"
   # F1 은 고쳤다: 워커가 실패 경로 어디서 죽어도(게시와 set_card 사이 포함) 알림 없이 XACK 되지 않는다
-  "F1-silent-drop|pass|TypeOK NoSilentDrop|PRFails=TRUE CrashAfterPost=TRUE"
+  "F1-silent-drop|pass|TypeOK NoSilentDrop|CrashAfterPost=TRUE"
+  # F3 은 고쳤다: 제안은 장애만 보고 정해서 두 워커가 같은 값을 쓴다
+  "F3-button-lost|pass|TypeOK ButtonWorks|Partition=TRUE CrashAfterPost=TRUE"
   # 지금 코드에서 깨지는 것(발견)
   "F2-double-card|CardOnce|TypeOK CardOnce|Partition=TRUE"
-  "F3-button-lost|ButtonWorks|TypeOK ButtonWorks|Partition=TRUE PRFails=TRUE"
   "F4-stuck-approval|NoStuckApproval|TypeOK NoStuckApproval|ApproverCrash=TRUE"
   "K1-crash-after-post|CardOnce|TypeOK CardOnce|CrashAfterPost=TRUE"
   # 검사가 실패할 수 있다는 증거: 코드를 망가뜨린 변형은 S1, S2 와 같은 장애에서 깨져야 한다
-  "M1-no-card-check|CardOnce|TypeOK CardOnce ButtonWorks|PRFails=TRUE Mutation=\"no_card_check\""
-  "M2-no-pr-reuse|ButtonWorks|TypeOK CardOnce ButtonWorks|PRFails=TRUE Mutation=\"no_pr_reuse\""
+  "M1-no-card-check|CardOnce|TypeOK CardOnce ButtonWorks|Mutation=\"no_card_check\""
+  "M2-card-before-status|ButtonWorks|TypeOK CardOnce ButtonWorks|Mutation=\"card_before_status\""
   "M3-no-unique-action|ExecuteOnce|TypeOK ExecuteOnce|Mutation=\"no_unique_action\""
-  "M4-dlq-before-post|NoSilentDrop|TypeOK NoSilentDrop|PRFails=TRUE CrashAfterPost=TRUE Mutation=\"dlq_before_post\""
+  "M4-dlq-before-post|NoSilentDrop|TypeOK NoSilentDrop|CrashAfterPost=TRUE Mutation=\"dlq_before_post\""
 )
 
 mkdir -p out
@@ -47,7 +48,7 @@ for row in "${CHECKS[@]}"; do
   {
     echo "SPECIFICATION Spec"
     echo "CONSTANTS Workers = {w1, w2}  Approvers = {a1, a2}"
-    for kd in MaxFaults=2 CrashAfterPost=FALSE Partition=FALSE PRFails=FALSE ApproverCrash=FALSE 'Mutation="none"'; do
+    for kd in MaxFaults=2 CrashAfterPost=FALSE Partition=FALSE ApproverCrash=FALSE 'Mutation="none"'; do
       k=${kd%%=*} v=${kd#*=}
       for kv in $overrides; do [[ ${kv%%=*} == "$k" ]] && v=${kv#*=}; done
       echo "CONSTANT $k = $v"

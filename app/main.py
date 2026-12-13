@@ -60,8 +60,6 @@ def collect_logs(c: ApiContainer, alert: Alert, now: datetime, ev: Evidence) -> 
 
 def last_deploy(c: ApiContainer, app: str) -> tuple[Deploy | None, str | None]:
     """(직전 배포, 조회 실패 코드)."""
-    if c.infra is None:
-        return None, None
     try:
         return deploy_from_history(app, c.infra.history(c.settings.deploy_history_depth)), None
     except (httpx.HTTPError, ImagesFileError) as e:

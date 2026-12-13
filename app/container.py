@@ -62,7 +62,7 @@ class Container:
 
     @cached_property
     def infra(self):
-        """INFRA 레포. GitHub App 설정이 없으면 None이고, 배포 이력과 롤백 제안이 빠진다."""
+        """INFRA 레포. 공개 저장소라 롤백 App 키 없이도 배포 이력을 읽는다. 쓰기는 키를 가진 승인 봇만 한다."""
         if self.settings.infra_repo_backend == "local-git":
             from app.sources.local_git import make_local_infra_repo
 
@@ -195,6 +195,12 @@ class ApprovalsContainer(Container):
     @cached_property
     def api(self) -> OpsApi:
         return self._client(self.settings.approvals_token)
+
+    @cached_property
+    def infra(self):
+        """롤백 App 키가 없으면 None이고, 승인해도 되돌리지 못한다고 답한다."""
+        s = self.settings
+        return None if s.infra_repo_backend == "github" and not s.github_app_private_key else super().infra
 
     def save_event(self, event: dict) -> None:
         self.api.send_event(event)

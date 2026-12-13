@@ -74,7 +74,7 @@ EVENTS: dict[str, Spec] = {
     "inf.ai.budget_exceeded": Spec("application", "WARN", "ai_step", "AI 분석", "비용 상한으로 분석 중단"),
     "inf.card.posted": Spec("audit", "INFO", "card", "알림", "Discord 장애 알림"),
     "inf.card.post_failed": Spec("infrastructure", "ERROR", "card", "알림", "Discord 장애 알림 실패"),
-    "inf.rollback.proposed": Spec("audit", "WARN", "action", "조치", "롤백 PR #{action[pr]} 제안"),
+    "inf.rollback.proposed": Spec("audit", "WARN", "action", "조치", "롤백 제안"),
     "inf.rollback.clicked": Spec("audit", "WARN", "action", "조치", "롤백 승인 클릭", actor="운영자"),
     "inf.rollback.merged": Spec("infrastructure", "WARN", "action", "조치", "롤백 PR #{action[pr]} merge"),
     "inf.rollback.refused": Spec("audit", "WARN", "action", "조치", "롤백 PR #{action[pr]} merge 거부"),

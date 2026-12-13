@@ -7,7 +7,6 @@ README.md 와 모델 기대값(run.sh CHECKS)을 같이 바꾼다.
 """
 import threading
 
-import httpx
 import pytest
 
 from app.rollback import Status, approve
@@ -36,13 +35,6 @@ def kill_once(obj, name: str, monkeypatch, *, nth: int = 1, after: bool = False)
     return original
 
 
-def fail_open_pr(c, monkeypatch):
-    def broken(*_a, **_k):
-        raise httpx.HTTPStatusError("502 from GitHub", request=httpx.Request("POST", "https://api.github.com"),
-                                    response=httpx.Response(502))
-    monkeypatch.setattr(c.infra, "open_rollback_pr", broken)
-
-
 def first_delivery(c):
     [(msg_id, job)] = list(c.api.queue.consume("w1", count=1, block_ms=10))
     return msg_id, job
@@ -68,7 +60,6 @@ def incident_cards(c) -> list[dict]:
 CRASH_POINTS = {
     # 이름: (주입 대상, 호출 순번, 호출 뒤에 죽는지)
     "그래프 끝, 기록 읽기 전": ("store", "get", 1, False),
-    "롤백 PR을 열고 기록 전": ("infra", "open_rollback_pr", 1, True),
     "결과 저장 직전": ("store", "set_status", 2, False),
     "알림 게시와 기록 뒤, XACK 전": ("queue", "ack", 1, False),
 }
@@ -91,29 +82,7 @@ def test_S1_worker_killed_anywhere_still_one_card_with_a_working_button(evidence
     process(c.worker, *redeliver(c))
 
     assert len(incident_cards(c)) == 1 and len(cards_with_button(c)) == 1
-    assert len(github.pulls) == 1
     assert c.api.queue.reclaim_stale("w3", min_idle_ms=0) == [], "메시지는 XACK 되었다"
-    assert approve(c.approvals.store, c.infra, incident_id, "U-ALICE", [INFRA_ROLE], [INFRA_ROLE]).status == Status.MERGED
-
-
-def test_S1_redelivery_after_ack_crash_keeps_the_pr_even_if_github_fails(evidence, webhook, github, monkeypatch):
-    """주입: 알림 게시 뒤 XACK 직전에 워커가 죽고, 다시 처리할 때 GitHub가 502를 준다.
-    재현: 이미 올린 알림의 롤백 버튼이 다시 처리 때문에 죽는 일.
-    지킬 것: 기록에 있는 rollback_pr 을 다시 쓰므로 GitHub 를 부르지 않고 버튼이 그대로 동작한다. 모델 S1(ButtonWorks), 변형 M2."""
-    c = evidence
-    [incident_id] = post(c, webhook, 0)["accepted"]
-    kill_once(c.worker.queue, "ack", monkeypatch)
-    msg_id, job = first_delivery(c)
-    with pytest.raises(WorkerKilled):
-        process(c.worker, msg_id, job)
-    monkeypatch.undo()
-    fail_open_pr(c, monkeypatch)
-
-    process(c.worker, *redeliver(c))
-
-    assert c.api.store.get(incident_id).result["rollback_pr"] is not None
-    assert len(incident_cards(c)) == 1
-    monkeypatch.undo()
     assert approve(c.approvals.store, c.infra, incident_id, "U-ALICE", [INFRA_ROLE], [INFRA_ROLE]).status == Status.MERGED
 
 
@@ -123,8 +92,8 @@ def test_S1_redelivery_after_ack_crash_keeps_the_pr_even_if_github_fails(evidenc
 def test_S2_two_approvers_at_the_same_moment_merge_once(system, github):
     """주입: 승인 역할을 가진 두 사람이 같은 순간에 승인 버튼을 누른다(스레드 두 개, 동시에 approve).
     재현: 장애 채널에서 인프라팀과 풀스택이 같이 버튼을 누르는 일.
-    지킬 것: actions (incident_id, action) unique 제약으로 _merge 는 한 번만 돈다. 모델 S2(ExecuteOnce), 변형 M3."""
-    with_proposal(system, github)
+    지킬 것: actions (incident_id, action) unique 제약으로 _execute 는 한 번만 돈다. 모델 S2(ExecuteOnce), 변형 M3."""
+    with_proposal(system)
     barrier, results = threading.Barrier(2), []
 
     def click(user):
@@ -193,36 +162,25 @@ def test_F2_heartbeat_lost_two_workers_post_two_cards(evidence, webhook, monkeyp
     assert len(incident_cards(c)) == 1, f"장애 알림 {len(incident_cards(c))}개"
 
 
-@pytest.mark.xfail(strict=True, reason="F3: 늦게 끝난 워커가 rollback_pr 을 None 으로 덮어쓴다")
-def test_F3_heartbeat_lost_and_github_error_break_the_rollback_button(evidence, webhook, github, monkeypatch):
-    """주입: F2 처럼 두 워커가 같은 메시지를 처리하고, 늦게 끝나는 워커(w2)의 open_rollback_pr 이 GitHub 502 로 실패한다.
-    순서: w2 기록 읽기(PR 없음) -> w1 PR 열기, 저장, 버튼 알림 게시 -> w2 PR 실패, rollback_pr=None 저장.
-    재현: 장애 채널의 롤백 버튼을 누르면 "이 장애에는 실행할 수 있는 조치가 없습니다"가 나오고 롤백이 안 된다.
-    지킬 것: 올라간 롤백 버튼은 merge 된다. 모델 F3(ButtonWorks)."""
+def test_F3_two_workers_on_one_message_keep_the_rollback_button(evidence, webhook, github, monkeypatch):
+    """주입: F2 처럼 붙잡기가 끊겨 두 워커가 같은 메시지를 처리한다. w1 이 결과를 저장하는 순간 w2 가 끝까지 처리한다.
+    재현: 고치기 전에는 늦게 끝난 워커가 GitHub 오류를 만나면 rollback_pr 을 None 으로 덮어써 버튼이 죽었다.
+    지킬 것: 제안은 장애만 보고 정해 두 워커가 같은 값을 쓴다. 올라간 버튼은 merge 된다. 모델 F3(ButtonWorks)."""
     c = evidence
     [incident_id] = post(c, webhook, 0)["accepted"]
     w1_msg = first_delivery(c)
-    w2_msg = redeliver(c)
-    real_open, w2_waiting, w1_done = c.infra.open_rollback_pr, threading.Event(), threading.Event()
+    real, reentered = c.worker.store.set_status, {"done": False}
 
-    def open_pr(*args, **kwargs):
-        if threading.current_thread().name == "w2":
-            w2_waiting.set()
-            w1_done.wait(30)
-            raise httpx.HTTPStatusError("502 from GitHub", request=httpx.Request("POST", "https://api.github.com"),
-                                        response=httpx.Response(502))
-        return real_open(*args, **kwargs)
+    def set_status(*args, **kwargs):
+        if "rollback_plan" in kwargs and not reentered["done"]:
+            reentered["done"] = True
+            process(c.worker, *redeliver(c))
+        return real(*args, **kwargs)
 
-    monkeypatch.setattr(c.infra, "open_rollback_pr", open_pr)
-    w2 = threading.Thread(target=process, args=(c.worker, *w2_msg), name="w2")
-    w2.start()
-    assert w2_waiting.wait(30)
+    monkeypatch.setattr(c.worker.store, "set_status", set_status)
     process(c.worker, *w1_msg)
-    w1_done.set()
-    w2.join(30)
-    monkeypatch.undo()
 
-    assert cards_with_button(c), "w1 이 롤백 버튼을 올렸다"
+    assert reentered["done"] and cards_with_button(c)
     assert approve(c.approvals.store, c.infra, incident_id, "U-ALICE", [INFRA_ROLE], [INFRA_ROLE]).status == Status.MERGED
 
 
@@ -231,7 +189,7 @@ def test_F4_approvals_killed_mid_merge_leaves_rollback_stuck(system, github, mon
     """주입: 승인 봇(approvals)이 start_action 뒤, merge 전에 죽는다(Pod 재시작, OOM).
     재현: 승인한 사람이 다시 눌러도 "이미 승인되어 실행했거나 실행 중인 조치입니다"만 나오고 롤백은 merge 되지 않는다.
     지킬 것: 끝나지 않은 승인은 다시 할 수 있다. 모델 F4(NoStuckApproval)."""
-    with_proposal(system, github)
+    with_proposal(system)
     kill_once(system.infra, "current_images", monkeypatch)
     with pytest.raises(WorkerKilled):
         approve(system.approvals.store, system.infra, "inc1", "U-ALICE", [INFRA_ROLE], [INFRA_ROLE])
