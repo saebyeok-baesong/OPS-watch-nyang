@@ -68,7 +68,7 @@ def test_resolution_during_a_redis_outage_is_not_lost(container, client, webhook
 
 def test_incident_with_history_cannot_be_discarded(container, client, webhook):
     [incident_id] = client.post(ALERTS, json=one(webhook)).json()["accepted"]
-    container.events.emit(Event("inf.incident.opened", "장애 접수", incident_id, key="opened"))
+    container.events.emit(Event("inf.incident.opened", incident_id, key="opened"))
     with pytest.raises(psycopg.errors.ForeignKeyViolation):
         container.store.discard(incident_id)
 

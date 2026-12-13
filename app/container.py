@@ -10,6 +10,7 @@ from app.db import checkpointer, make_pool
 from app.discord.client import DiscordClient
 from app.events import EventLog
 from app.infra import make_redis
+from app.ingest import EventStore, check, history_row
 from app.llm.cost import CostTracker
 from app.llm.router import LLMRouter, default_model_factory
 from app.metrics import Metrics
@@ -44,7 +45,17 @@ class Container:
     @cached_property
     def events(self) -> EventLog:
         s = self.settings
-        return EventLog(self.db, service=s.service_name, environment=s.environment, actor_hmac_key=s.actor_hmac_key)
+        return EventLog(self.save_event, self.store.display_id, service=s.service_name, environment=s.environment,
+                        actor_hmac_key=s.actor_hmac_key)
+
+    @cached_property
+    def event_store(self) -> EventStore:
+        return EventStore(self.db)
+
+    def save_event(self, event: dict) -> None:
+        check(event, self.settings.service_name)
+        if row := history_row(event):
+            self.event_store.save([row])
 
     @cached_property
     def store(self) -> IncidentStore:

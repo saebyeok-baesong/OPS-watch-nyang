@@ -36,14 +36,14 @@ def record_click(c: Container, incident_id: str, approver: str, result: Approval
     known = None if result.status is Status.UNKNOWN else incident_id
     actor = c.events.actor_ref(approver)
     action = {"type": "rollback", "result": str(result.status), **({"pr": result.pr.number} if result.pr else {})}
-    c.events.emit(Event("inf.rollback.clicked", "롤백 승인 클릭", known, actor=actor, action=action, actor_label="운영자",
+    c.events.emit(Event("inf.rollback.clicked", known, actor=actor, action=action,
                         outcome="success" if result.status is Status.MERGED else "failure",
                         reason_code=REASON.get(result.status)))
     if result.status is Status.MERGED:
-        c.events.emit(Event("inf.rollback.merged", f"롤백 PR #{result.pr.number} merge", incident_id, key="rollback:merged",
+        c.events.emit(Event("inf.rollback.merged", incident_id, key="rollback:merged",
                             actor=actor, action=action))
     elif result.status is Status.REJECTED:
-        c.events.emit(Event("inf.rollback.refused", f"롤백 PR #{result.pr.number} merge 거부", incident_id,
+        c.events.emit(Event("inf.rollback.refused", incident_id,
                             key="rollback:refused", outcome="failure", reason_code="diff_problem", actor=actor, action=action))
 
 

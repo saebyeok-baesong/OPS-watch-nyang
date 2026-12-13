@@ -54,6 +54,7 @@ flowchart LR
 | `app/deploys.py` | INFRA `images.yaml` 계약(파싱, 한 줄 바꾸기)과 git 이력에서 직전 배포 찾기 |
 | `app/rollback.py` | 롤백 제안 조건, PR 내용, 승인 처리(권한, 중복, 제안 뒤 변경 확인, PR diff 확인, merge) |
 | `app/main.py` | api 진입점. 알림 webhook, kube-bench 결과 webhook, 장애 조회, `/livez`, `/readyz`, `/metrics` |
+| `app/events.py`, `app/ingest.py` | 공통 이벤트를 stdout 에 남기는 쪽과, 통합 API 에서 검사해 장애 히스토리에 넣는 쪽. 저장이 실패해도 로그를 다시 보내면 같은 행이 된다 |
 | `app/worker.py` | worker 진입점. 큐 소비, 그래프 실행, 롤백 PR 열기, 메시지 게시, 해소 확인, 보안 보고 시각 확인 |
 | `app/approvals.py` | approvals 진입점. Discord Gateway 봇. 버튼 클릭을 받아 `rollback.approve`를 부른다. `approve <장애 ID> --by <이름>`은 Discord 없이 승인한다(`CLI_APPROVAL_ENABLED`) |
 | `app/graph/` | LangGraph 노드와 흐름. 체크포인터는 langgraph 스키마 |
@@ -108,6 +109,7 @@ flowchart LR
 | --- | --- | --- |
 | `ALERTMANAGER_TOKEN` | api | Alertmanager가 `Authorization: Bearer`로 보내는 값 |
 | `SECURITY_REPORT_TOKEN` | api | kube-bench Job이 보내는 값. 장애 접수 토큰과 나눴다 |
+| `WORKER_TOKEN`, `APPROVALS_TOKEN` | api와 각 프로그램 | worker와 승인 봇이 통합 API 에 보낼 때 쓰는 값. 서로의 이름으로 보낼 수 없게 나눴다 |
 | `REDIS_URL` | api, worker | 큐와 캐시 |
 | `DATABASE_URL` | 전부 | RDS ops 의 DB `watchnyang`. 스키마 `incident`(장애, 런북 벡터, LLM 호출, 조치), `security`(스캔 결과, 일일 보고, 가져온 S3 키), `langgraph`(체크포인트) |
 | `DB_IAM_AUTH`, `DB_POOL_MAX` | 전부 | `true`면 비밀번호 대신 IAM 토큰으로 접속한다. 프로세스 하나의 최대 연결 수(기본 4) |

@@ -1,0 +1,87 @@
+{
+  "schema_version": "1.0",
+  "event_id": "0c6b8f0e-52a1-5d7e-9b33-1f4e2a6c8d90",
+  "timestamp": "2026-11-30T05:54:41.000Z",
+  "tenant_id": "watchnyang-default",
+  "service": "watchnyang-ops-api",
+  "environment": "development",
+  "source": "collector",
+  "category": "infrastructure",
+  "event_name": "inf.alert.received",
+  "level": "ERROR",
+  "outcome": "success",
+  "request_id": null,
+  "incident_id": "INF-20261130-02",
+  "actor": {
+    "ref": null
+  },
+  "error": {
+    "code": null
+  },
+  "security": {
+    "rule_id": null,
+    "subject_ref": null,
+    "ip_ref": null,
+    "session_ref": null,
+    "resource_type": null,
+    "resource_ref": null,
+    "failed_count": null,
+    "lock_threshold": null,
+    "revoked_count": null
+  },
+  "infra": {
+    "alert": {
+      "name": "MaemusaeUnhandledException",
+      "fingerprint": "6a1f0c2b9e7d4a31",
+      "severity": "critical",
+      "status": "firing",
+      "group_size": 1,
+      "deduplicated": false
+    },
+    "target": {
+      "cluster": "maemusae",
+      "namespace": "maemusae",
+      "app": "api",
+      "container": "api",
+      "pod": "api-7c9d4b-x2k8q"
+    },
+    "deploy": {
+      "image": null,
+      "previous": null,
+      "commit": null,
+      "deployed_at": null,
+      "by_rollback": null
+    },
+    "ai": {
+      "node": null,
+      "model": null,
+      "tokens_in": null,
+      "tokens_out": null,
+      "usd_micros": null,
+      "cache_hit": null,
+      "llm_call_id": null,
+      "doc_count": null,
+      "spent_usd_micros": null
+    },
+    "evidence": {
+      "has_stacktrace": null
+    },
+    "action": {
+      "type": null,
+      "result": null,
+      "pr": null
+    },
+    "elapsed_sec": null,
+    "reason_code": null,
+    "report_hash": null
+  },
+  "privacy": {
+    "policy_version": "2.0",
+    "key_version": "v1",
+    "status": "sanitized",
+    "methods": [
+      "field_policy",
+      "hmac"
+    ]
+  }
+}

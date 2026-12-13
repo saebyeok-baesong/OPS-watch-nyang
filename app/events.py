@@ -1,7 +1,7 @@
 """인프라 이벤트 로그(설계 watchnyang-infra-events, 24종).
 
 이벤트 하나는 두 곳에 남는다. stdout 에 logger=ops.event JSON 한 줄(Alloy 가 Loki 로 보낸다), 장애에 연결된 이벤트면
-inf_incident_history 한 행(detail_body 에 같은 JSON). 같은 key 로 다시 내면 같은 event_id 라 행이 더 생기지 않는다.
+inf_incident_history 한 행(app/ingest.py). 같은 key 로 다시 내면 같은 event_id 라 행이 더 생기지 않는다.
 
 JSON 은 SPEC 공통 이벤트 형식 1.0 이다. 키를 빼지 않고 값이 없으면 null 을 넣는다. 스키마 사본은 common-event-1.0.schema.json.
 """
@@ -12,13 +12,11 @@ import logging
 import re
 import sys
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Literal, NamedTuple
-
-from psycopg.types.json import Jsonb
-from psycopg_pool import ConnectionPool
 
 SCHEMA_VERSION = "1.0"
 TENANT_ID = "watchnyang-default"
@@ -50,7 +48,9 @@ class Spec(NamedTuple):
     level: Level
     entry_type: EntryType
     badge: str
+    title: str  # 화면 행 제목. 이벤트의 infra 값으로 채운다
     source: Source = "application"
+    actor: str = "시스템"
 
 
 # 화면 필터 탭: AI 분석 / 감지·접수·해소 / 배포 / 조치·보고
@@ -58,30 +58,30 @@ FILTER: dict[EntryType, str] = {"ai_step": "ai", "alert": "alert", "receive": "a
                                 "cluster": "deploy", "deploy": "deploy", "card": "action", "action": "action", "note": "action"}
 
 EVENTS: dict[str, Spec] = {
-    "inf.cluster.started": Spec("infrastructure", "INFO", "cluster", "클러스터"),
-    "inf.cluster.stopping": Spec("infrastructure", "INFO", "cluster", "클러스터"),
-    "inf.deploy.synced": Spec("infrastructure", "INFO", "deploy", "배포"),
-    "inf.alert.received": Spec("infrastructure", "WARN", "alert", "감지", "collector"),
-    "inf.alert.deduplicated": Spec("infrastructure", "INFO", "alert", "감지", "collector"),
-    "inf.alert.resolved": Spec("infrastructure", "INFO", "resolved", "해소", "collector"),
-    "inf.incident.opened": Spec("infrastructure", "ERROR", "receive", "접수", "collector"),
-    "inf.evidence.collected": Spec("infrastructure", "INFO", "receive", "접수", "collector"),
-    "inf.evidence.lookup_failed": Spec("infrastructure", "WARN", "receive", "접수", "collector"),
-    "inf.ai.classified": Spec("application", "INFO", "ai_step", "AI 분석"),
-    "inf.ai.runbook_retrieved": Spec("application", "INFO", "ai_step", "AI 분석"),
-    "inf.ai.root_cause_analyzed": Spec("application", "INFO", "ai_step", "AI 분석"),
-    "inf.ai.fix_generated": Spec("application", "INFO", "ai_step", "AI 분석"),
-    "inf.ai.budget_exceeded": Spec("application", "WARN", "ai_step", "AI 분석"),
-    "inf.card.posted": Spec("audit", "INFO", "card", "알림"),
-    "inf.card.post_failed": Spec("infrastructure", "ERROR", "card", "알림"),
-    "inf.rollback.proposed": Spec("audit", "WARN", "action", "조치"),
-    "inf.rollback.clicked": Spec("audit", "WARN", "action", "조치"),
-    "inf.rollback.merged": Spec("infrastructure", "WARN", "action", "조치"),
-    "inf.rollback.refused": Spec("audit", "WARN", "action", "조치"),
-    "inf.incident.report_added": Spec("audit", "INFO", "note", "경과 보고"),
-    "inf.incident.closed": Spec("infrastructure", "INFO", "ai_step", "분석 완료"),
-    "inf.incident.failed": Spec("infrastructure", "ERROR", "ai_step", "분석 실패"),
-    "inf.report.approved": Spec("audit", "INFO", "note", "보고서"),
+    "inf.cluster.started": Spec("infrastructure", "INFO", "cluster", "클러스터", "클러스터 시작"),
+    "inf.cluster.stopping": Spec("infrastructure", "INFO", "cluster", "클러스터", "클러스터 종료"),
+    "inf.deploy.synced": Spec("infrastructure", "INFO", "deploy", "배포", "배포 반영"),
+    "inf.alert.received": Spec("infrastructure", "WARN", "alert", "감지", "{alert[name]} 경보", source="collector"),
+    "inf.alert.deduplicated": Spec("infrastructure", "INFO", "alert", "감지", "같은 경보가 다시 옴", source="collector"),
+    "inf.alert.resolved": Spec("infrastructure", "INFO", "resolved", "해소", "경보 해소", source="collector"),
+    "inf.incident.opened": Spec("infrastructure", "ERROR", "receive", "접수", "장애 접수", source="collector"),
+    "inf.evidence.collected": Spec("infrastructure", "INFO", "receive", "접수", "근거 수집", source="collector"),
+    "inf.evidence.lookup_failed": Spec("infrastructure", "WARN", "receive", "접수", "직전 배포 조회 실패", source="collector"),
+    "inf.ai.classified": Spec("application", "INFO", "ai_step", "AI 분석", "장애 분류", actor="AI 경량 모델"),
+    "inf.ai.runbook_retrieved": Spec("application", "INFO", "ai_step", "AI 분석", "런북 검색"),
+    "inf.ai.root_cause_analyzed": Spec("application", "INFO", "ai_step", "AI 분석", "원인 분석", actor="AI 고성능 모델"),
+    "inf.ai.fix_generated": Spec("application", "INFO", "ai_step", "AI 분석", "수정안 생성", actor="AI 고성능 모델"),
+    "inf.ai.budget_exceeded": Spec("application", "WARN", "ai_step", "AI 분석", "비용 상한으로 분석 중단"),
+    "inf.card.posted": Spec("audit", "INFO", "card", "알림", "Discord 장애 알림"),
+    "inf.card.post_failed": Spec("infrastructure", "ERROR", "card", "알림", "Discord 장애 알림 실패"),
+    "inf.rollback.proposed": Spec("audit", "WARN", "action", "조치", "롤백 PR #{action[pr]} 제안"),
+    "inf.rollback.clicked": Spec("audit", "WARN", "action", "조치", "롤백 승인 클릭", actor="운영자"),
+    "inf.rollback.merged": Spec("infrastructure", "WARN", "action", "조치", "롤백 PR #{action[pr]} merge"),
+    "inf.rollback.refused": Spec("audit", "WARN", "action", "조치", "롤백 PR #{action[pr]} merge 거부"),
+    "inf.incident.report_added": Spec("audit", "INFO", "note", "경과 보고", "경과 보고"),
+    "inf.incident.closed": Spec("infrastructure", "INFO", "ai_step", "분석 완료", "분석 완료"),
+    "inf.incident.failed": Spec("infrastructure", "ERROR", "ai_step", "분석 실패", "분석 실패"),
+    "inf.report.approved": Spec("audit", "INFO", "note", "보고서", "보고서 승인"),
 }
 
 LOG_LEVEL = {"DEBUG": logging.DEBUG, "INFO": logging.INFO, "WARN": logging.WARNING, "ERROR": logging.ERROR, "FATAL": logging.CRITICAL}
@@ -111,16 +111,11 @@ log.setLevel(logging.INFO)
 @dataclass(frozen=True)
 class Event:
     name: str
-    title: str
     incident_id: str | None = None  # 내부 hex ID. 로그에는 display_id(INF-YYYYMMDD-NN)로 바꿔 남긴다
     key: str | None = None  # 같은 일을 다시 낼 때 같은 event_id 가 되게 하는 값. 없으면 매번 새 ID
     level: Level | None = None
     outcome: Outcome = "success"
     occurred_at: datetime | None = None
-    summary: str | None = None
-    actor_label: str = "시스템"
-    model: str | None = None
-    llm_call_id: int | None = None
     request_id: str | None = None
     actor: dict | None = None
     alert: dict | None = None
@@ -171,8 +166,12 @@ def pseudonym_ref(key: bytes, tenant_id: str, kind: str, raw: str, key_version: 
 
 
 class EventLog:
-    def __init__(self, pool: ConnectionPool, *, service: str, environment: str, actor_hmac_key: str):
-        self.pool = pool
+    """이벤트를 stdout 에 쓰고 save 로 보낸다. 저장이 실패해도 하던 일을 멈추지 않는다. 같은 줄이 Loki 에 있어 다시 보낼 수 있다."""
+
+    def __init__(self, save: Callable[[dict], None], display_id: Callable[[str], str | None], *, service: str, environment: str,
+                 actor_hmac_key: str):
+        self.save = save
+        self.display_id = display_id
         self.service = service
         self.environment = environment
         self._actor_key = actor_hmac_key.encode()
@@ -181,40 +180,22 @@ class EventLog:
         """Discord 사용자 ID 를 그대로 남기지 않는다. CLI 승인(cli:이름)도 같은 방식으로 가린다."""
         return {"ref": pseudonym_ref(self._actor_key, TENANT_ID, "op", user_id)}
 
-    def emit(self, ev: Event) -> dict | None:
-        """남긴 JSON. 같은 event_id 가 이미 남아 있으면 None."""
+    def emit(self, ev: Event) -> dict:
+        """남긴 JSON."""
         spec = EVENTS[ev.name]
-        occurred_at = ev.occurred_at or datetime.now(timezone.utc)
         event_id = str(uuid.uuid5(EVENT_NS, f"{ev.incident_id}:{ev.name}:{ev.key}") if ev.key else uuid.uuid4())
         payload = {
             "schema_version": SCHEMA_VERSION, "event_id": event_id,
-            "timestamp": utc_ms(occurred_at),
+            "timestamp": utc_ms(ev.occurred_at or datetime.now(timezone.utc)),
             "tenant_id": TENANT_ID, "service": self.service, "environment": self.environment, "source": spec.source,
             "category": spec.category, "event_name": ev.name, "level": ev.level or spec.level, "outcome": ev.outcome,
-            "request_id": ev.request_id, "incident_id": None, "actor": ev.actor or {"ref": None}, "error": {"code": ev.error_code},
+            "request_id": ev.request_id, "incident_id": self.display_id(ev.incident_id) if ev.incident_id else None,
+            "actor": ev.actor or {"ref": None}, "error": {"code": ev.error_code},
             "security": dict.fromkeys(SECURITY_KEYS), "infra": ev.infra(), "privacy": PRIVACY,
         }
-        if ev.incident_id:
-            display_id = self._record(ev, spec, occurred_at, payload)
-            if display_id is None:
-                return None
-            payload = {**payload, "incident_id": display_id}
         log.log(LOG_LEVEL[payload["level"]], json.dumps(payload, ensure_ascii=False))
+        try:
+            self.save(payload)
+        except Exception as e:  # noqa: BLE001
+            logging.getLogger(__name__).warning("event %s(%s) 저장 실패: %s", ev.name, event_id, e)
         return payload
-
-    def _record(self, ev: Event, spec: Spec, occurred_at: datetime, payload: dict) -> str | None:
-        with self.pool.connection() as conn:
-            row = conn.execute(
-                """INSERT INTO inf_incident_history (incident_id, occurred_at, filter_group, entry_type, badge_label, title,
-                                                    actor_label, model, summary_text, llm_call_id, detail_body)
-                   SELECT i.incident_id, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                          %s::jsonb || jsonb_build_object('incident_id', i.display_id)
-                   FROM inf_incident_info i
-                   WHERE i.incident_id = %s
-                     AND NOT EXISTS (SELECT 1 FROM inf_incident_history h
-                                     WHERE h.incident_id = i.incident_id AND h.detail_body->>'event_id' = %s)
-                   RETURNING detail_body->>'incident_id' AS display_id""",
-                (occurred_at, FILTER[spec.entry_type], spec.entry_type, spec.badge, ev.title, ev.actor_label, ev.model,
-                 ev.summary, ev.llm_call_id, Jsonb(payload), ev.incident_id, payload["event_id"]),
-            ).fetchone()
-        return row["display_id"] if row else None

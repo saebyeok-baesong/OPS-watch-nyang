@@ -90,4 +90,4 @@ def test_exception_names_become_error_codes(name, code):
 
 def test_key_outside_the_format_is_rejected():
     with pytest.raises(ValueError):
-        Event("inf.incident.closed", "x", ai={"usd": 0.1})
+        Event("inf.incident.closed", ai={"usd": 0.1})

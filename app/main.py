@@ -1,4 +1,4 @@
-"""Webhook API(3단계 접수). Alertmanager 알림과 보안 스캔 결과를 받는다.
+"""통합 API. Alertmanager 알림(3단계 접수), 보안 스캔 결과, 공통 형식 이벤트를 받는다.
 
 알림은 근거(스택트레이스, Pod 로그와 이벤트, 직전 배포)를 붙여 큐에 넣고 바로 202를 돌려준다.
 보안 결과는 비밀값을 버리고 security 스키마에 쌓는다. 요약은 워커가 하루에 한 번 한다.
@@ -22,6 +22,7 @@ from app.core.fingerprint import fingerprint
 from app.deploys import ImagesFileError, deploy_from_history
 from app.events import Event
 from app.incident import AnalyzeJob, Deploy, Evidence, Incident, ResolvedJob
+from app.ingest import ORIGIN_SERVICE, EventBatch, InvalidEvent, check, history_row
 from app.security.findings import SecurityReportIn, Source, parse
 
 log = logging.getLogger("api")
@@ -120,6 +121,15 @@ def create_app(container: Container | None = None) -> FastAPI:
         log.error("redis: %s", e)
         return JSONResponse({"detail": "queue unavailable"}, status.HTTP_503_SERVICE_UNAVAILABLE)
 
+    def event_sender(authorization: str = Header(default=""), c: Container = Depends(get_container)) -> str:
+        """토큰 주인의 service 이름."""
+        s = c.settings
+        token = authorization.removeprefix("Bearer ").strip().encode()
+        for expected, service in ((s.worker_token, "watchnyang-ops-worker"), (s.approvals_token, "watchnyang-ops-approvals")):
+            if hmac.compare_digest(token, expected.encode()):
+                return service
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid token")
+
     @app.get("/livez")
     def livez() -> dict:
         return {"status": "ok"}
@@ -154,12 +164,12 @@ def create_app(container: Container | None = None) -> FastAPI:
                     except RedisError:
                         c.store.reopen_alert(incident_id)
                         raise
-                    c.events.emit(Event("inf.alert.resolved", "경보 해소", incident_id, key="resolved",
+                    c.events.emit(Event("inf.alert.resolved", incident_id, key="resolved",
                                         occurred_at=alert.ends_at or now, **fields))
                     resolved.append(incident_id)
                 continue
             if open_id := c.store.open_alert_incident(alert.fingerprint):
-                c.events.emit(Event("inf.alert.deduplicated", "해소 전 같은 경보", open_id, key=same_alert,
+                c.events.emit(Event("inf.alert.deduplicated", open_id, key=same_alert,
                                     reason_code="open", **repeated))
                 already_open.append(open_id)
                 continue
@@ -170,25 +180,46 @@ def create_app(container: Container | None = None) -> FastAPI:
                            deploy=deploy)
             incident_id, dup = accept(c, inc)
             if dup:
-                c.events.emit(Event("inf.alert.deduplicated", "같은 지문의 장애가 처리 중", incident_id, key=same_alert,
+                c.events.emit(Event("inf.alert.deduplicated", incident_id, key=same_alert,
                                     reason_code="fingerprint", **repeated))
                 deduplicated.append(incident_id)
                 continue
             level = severity_level(alert)
             ev = inc.evidence
-            c.events.emit(Event("inf.alert.received", f"{alert.name} 경보", incident_id, key=same_alert, level=level,
-                                occurred_at=alert.starts_at, summary=alert.summary[:200], request_id=ev.request_id,
+            c.events.emit(Event("inf.alert.received", incident_id, key=same_alert, level=level,
+                                occurred_at=alert.starts_at, request_id=ev.request_id,
                                 deploy=deploy and deploy.event_fields(), target=fields["target"],
                                 alert={**fields["alert"], "group_size": len(payload.alerts), "deduplicated": False}))
-            c.events.emit(Event("inf.incident.opened", "장애 접수", incident_id, key="opened", level=level, **fields))
-            c.events.emit(Event("inf.evidence.collected", "근거 수집", incident_id, key="collected", request_id=ev.request_id,
+            c.events.emit(Event("inf.incident.opened", incident_id, key="opened", level=level, **fields))
+            c.events.emit(Event("inf.evidence.collected", incident_id, key="collected", request_id=ev.request_id,
                                 deploy=deploy and deploy.event_fields(), **fields,
                                 evidence={"has_stacktrace": ev.stacktrace is not None}))
             if deploy_error:
-                c.events.emit(Event("inf.evidence.lookup_failed", "직전 배포 조회 실패", incident_id, key="lookup:deploy",
+                c.events.emit(Event("inf.evidence.lookup_failed", incident_id, key="lookup:deploy",
                                     outcome="failure", error_code=deploy_error, **fields))
             accepted.append(incident_id)
         return {"accepted": accepted, "deduplicated": deduplicated, "already_open": already_open, "resolved": resolved}
+
+    @app.post("/api/v1/events")
+    def ingest_events(batch: EventBatch, sender: str = Depends(event_sender), c: Container = Depends(get_container)) -> dict:
+        """하나라도 틀리면 아무것도 저장하지 않고 틀린 항목 번호를 돌려준다.
+        origin 을 붙여 다른 프로그램의 이벤트를 대신 보낼 수 있는 것은 Loki 를 읽는 worker 뿐이다."""
+        rows, rejected = [], []
+        for index, item in enumerate(batch.events):
+            service = sender
+            if item.origin:
+                service = ORIGIN_SERVICE.get((item.origin.namespace, item.origin.container)) if sender == "watchnyang-ops-worker" else None
+            try:
+                check(item.event, service)
+            except InvalidEvent as e:
+                rejected.append({"index": index, "reason": str(e)})
+                c.metrics.rejected.labels(service=service or "unknown", reason=str(e)).inc()
+                continue
+            if row := history_row(item.event):
+                rows.append(row)
+        if rejected:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, {"rejected": rejected})
+        return {"stored": c.event_store.save(rows), "received": len(batch.events)}
 
     @app.post("/api/v1/security/{source}", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(security_auth)])
     def security_report(source: Source, body: SecurityReportIn, c: Container = Depends(get_container)) -> dict:
