@@ -9,8 +9,12 @@ from tests.conftest import TOKEN
 EXC_LINE = {"time": "2026-11-24T05:12:29.512+00:00", "level": "ERROR", "logger": "app.error",
             "message": "처리하지 못한 오류 ZeroDivisionError", "request_id": fakes.REQUEST_ID, "exc_info": fakes.TRACE}
 WEB_TAIL = ["▲ Next.js 15.5.4", "Error: Missing required env NEXT_PUBLIC_API_BASE_URL"]
-EVENTS = [{"reason": "BackOff", "message": "Back-off restarting failed container web", "lastTimestamp": "2026-11-24T05:12:50Z"},
-          {"reason": "Pulled", "message": "Container image already present", "lastTimestamp": "2026-11-24T05:12:10Z"}]
+# Alloy v1.22.0 loki.source.kubernetes_events(log_format=json)가 남기는 줄. 되풀이되면 count만 다른 줄이 또 쌓인다
+POD_EVENT = {"kind": "Pod", "name": "web-7c9f8d6b5d-x2kqp", "type": "Warning", "sourcecomponent": "kubelet"}
+BACKOFF = {**POD_EVENT, "reason": "BackOff", "msg": "Back-off restarting failed container web"}
+EVENTS = [{**BACKOFF, "count": 1},
+          {**POD_EVENT, "type": "Normal", "reason": "Pulled", "msg": "Container image already present", "count": 2},
+          *({**BACKOFF, "count": n} for n in range(2, 20))]
 
 
 def jobs(c) -> dict:
@@ -18,8 +22,8 @@ def jobs(c) -> dict:
 
 
 def test_maemusae_webhook_becomes_incidents_with_evidence_and_last_deploy(system, webhook):
-    loki, queries = fakes.loki(exc_lines=[EXC_LINE], pod_lines=WEB_TAIL)
-    system.use(loki=loki, kube=fakes.kube(EVENTS))
+    loki, queries = fakes.loki(exc_lines=[EXC_LINE], pod_lines=WEB_TAIL, events=EVENTS)
+    system.use(loki=loki)
     client = TestClient(create_app(system.api), headers=TOKEN)
 
     res = client.post("/api/v1/alerts/alertmanager", json=webhook)
@@ -43,7 +47,8 @@ def test_maemusae_webhook_becomes_incidents_with_evidence_and_last_deploy(system
     assert queries == [f'{api} | logger="app.error"',
                        f'sum(count_over_time({api} | logger="app.error" [3600s]))',
                        f'sum(count_over_time({api} | logger="app.access" | status >= 500 [3600s]))',
-                       '{namespace="maemusae", pod="web-7c9f8d6b5d-x2kqp"}']
+                       '{namespace="maemusae", pod="web-7c9f8d6b5d-x2kqp"}',
+                       '{namespace="maemusae", job="kube-events"} | json | name="web-7c9f8d6b5d-x2kqp"']
     assert (exc.evidence.exception_lines, exc.evidence.access_5xx) == (1, 0)
 
 

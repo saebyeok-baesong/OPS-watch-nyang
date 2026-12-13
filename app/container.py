@@ -103,12 +103,6 @@ class ApiContainer(Container):
         if row := history_row(event):
             self.event_store.save([row])
 
-    @cached_property
-    def kube(self):
-        from app.sources.kube import Kube, in_cluster
-
-        return Kube() if in_cluster() else None
-
 
 class WorkerContainer(Container):
     service = "watchnyang-ops-worker"

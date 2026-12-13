@@ -136,7 +136,7 @@ class System:
 def system(database, llm_calls, github, private_key) -> System:
     truncate()
     c = System(fake_model_factory(demo_responder, llm_calls))
-    c.use(discord=FakeDiscord(), infra=github.repo(private_key), loki=None, kube=None)
+    c.use(discord=FakeDiscord(), infra=github.repo(private_key), loki=None)
     yield c
     with c.db.connection() as conn:
         rows = conn.execute("SELECT detail_body FROM inf_incident_history").fetchall()

@@ -33,8 +33,6 @@ log = logging.getLogger("api")
 def collect_evidence(c: ApiContainer, alert: Alert, now: datetime) -> tuple[Evidence, str | None]:
     """(근거, 조회 실패 코드). 조회가 실패해도 접수는 한다. 분류와 런북 안내는 알림 문구만으로도 된다."""
     ev = Evidence()
-    if c.kube and Need.POD_EVENTS in alert.kind.needs and (pod := alert.labels.get("pod")):
-        ev.pod, ev.pod_events = pod, c.kube.pod_events(alert.namespace, pod)
     try:
         collect_logs(c, alert, now, ev)
     except LokiError as e:
@@ -56,6 +54,8 @@ def collect_logs(c: ApiContainer, alert: Alert, now: datetime, ev: Evidence) -> 
         ev.pod = pod
     if Need.POD_LOGS in needs and c.loki and pod:
         ev.pod_logs = c.loki.pod_tail(alert.namespace, pod, alert.starts_at, now)
+    if Need.POD_EVENTS in needs and c.loki and pod:
+        ev.pod_events = c.loki.pod_events(alert.namespace, pod, alert.starts_at, now)
 
 
 def last_deploy(c: ApiContainer, app: str) -> tuple[Deploy | None, str | None]:
