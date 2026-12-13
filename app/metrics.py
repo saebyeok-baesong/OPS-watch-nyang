@@ -1,6 +1,7 @@
 """api `/metrics`. 장애 결과와 LLM 비용 같은 이력은 PostgreSQL에서 직접 읽는다."""
 from prometheus_client import CollectorRegistry, Counter, generate_latest
 from prometheus_client.core import GaugeMetricFamily
+from redis.exceptions import RedisError
 
 from app.core.queue import IncidentQueue
 
@@ -18,7 +19,15 @@ class QueueCollector:
         self.queue = queue
 
     def collect(self):
-        depth = self.queue.depth()
+        up = GaugeMetricFamily("dependency_up", "의존하는 저장소에 닿으면 1", labels=["name"])
+        try:
+            depth = self.queue.depth()
+        except RedisError:
+            up.add_metric(["redis"], 0)
+            yield up
+            return
+        up.add_metric(["redis"], 1)
+        yield up
         for key, doc in QUEUE_GAUGES.items():
             yield GaugeMetricFamily(f"ops_queue_{key}", doc, value=depth[key])
 

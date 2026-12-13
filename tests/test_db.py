@@ -32,7 +32,6 @@ def test_only_the_api_account_writes_and_records_are_append_only(database):
     for table in RECORDS:
         denied("ingest_app", f"UPDATE {table} SET id = id")
         denied("ingest_app", f"DELETE FROM {table}")
-    denied("ingest_app", "DELETE FROM inf_incident_info")
     denied("ingest_app", "TRUNCATE inf_incident_info")
     denied("ingest_app", "SELECT 1 FROM langgraph.checkpoints")
 

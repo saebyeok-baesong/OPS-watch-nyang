@@ -1,10 +1,9 @@
-"""장애 기록(incident 스키마)과 중복 제거 키(Redis)."""
+"""장애 기록(incident 스키마)."""
 from dataclasses import dataclass
 from datetime import datetime
 
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
-from redis import Redis
 
 from app.incident import Incident
 
@@ -24,17 +23,8 @@ class IncidentRecord:
 
 
 class IncidentStore:
-    def __init__(self, pool: ConnectionPool, redis: Redis):
+    def __init__(self, pool: ConnectionPool):
         self.pool = pool
-        self.redis = redis
-
-    def claim_fingerprint(self, fp: str, incident_id: str, ttl_sec: int) -> str | None:
-        """처음 보는 지문이면 None, 이미 처리 중인 지문이면 기존 장애 ID."""
-        key = f"dedupe:{fp}"
-        if self.redis.set(key, incident_id, nx=True, ex=ttl_sec):
-            return None
-        existing = self.redis.get(key)
-        return existing.decode() if isinstance(existing, bytes) else existing
 
     def create(self, incident_id: str, fp: str, inc: Incident) -> None:
         with self.pool.connection() as conn, conn.transaction():
@@ -53,6 +43,11 @@ class IncidentStore:
                 (incident_id, f"INF-{row['day']}-{row['n']:02d}", fp, inc.alertname, inc.alert_fingerprint, inc.app,
                  inc.namespace, inc.severity, inc.message, inc.occurred_at, Jsonb(inc.model_dump(mode="json"))),
             )
+
+    def discard(self, incident_id: str) -> None:
+        """작업을 큐에 넣지 못한 장애를 지운다. 히스토리가 한 행이라도 있으면 외래 키가 막는다."""
+        with self.pool.connection() as conn:
+            conn.execute("DELETE FROM inf_incident_info WHERE incident_id = %s", (incident_id,))
 
     def open_alert_incident(self, alert_fingerprint: str) -> str | None:
         """같은 알림의 장애가 아직 해소되지 않았으면 그 ID. Alertmanager는 해소 전까지 같은 알림을 다시 보낸다."""
@@ -73,6 +68,10 @@ class IncidentStore:
                 (resolved_at, alert_fingerprint),
             ).fetchall()
         return [r["incident_id"] for r in rows]
+
+    def reopen_alert(self, incident_id: str) -> None:
+        with self.pool.connection() as conn:
+            conn.execute("UPDATE inf_incident_info SET alert_resolved_at = NULL WHERE incident_id = %s", (incident_id,))
 
     def set_status(self, incident_id: str, status: str, *, report: str | None = None, **result) -> None:
         cls = result.get("classification") or {}

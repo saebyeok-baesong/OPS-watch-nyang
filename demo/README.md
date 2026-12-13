@@ -39,7 +39,7 @@ demo/down.sh   # 컨테이너와 볼륨(gitops 저장소, 두 DB)을 모두 지�
 | http://localhost:19090/alerts | Prometheus 알림 규칙 |
 | http://localhost:19093 | Alertmanager. 막힌(inhibit) 알림도 보인다 |
 | http://localhost:18080/docs | WatchNyang api (지금 떠 있는 이미지) |
-| http://localhost:18000/healthz | OPS api |
+| http://localhost:18000/readyz | OPS api |
 
 Discord 메시지는 봇 토큰이 없으면 `docker compose -p watchnyang-demo -f demo/compose.yaml logs -f ops-worker`에 `[discord disabled]` 줄로 찍힙니다. 이 창을 하나 띄워 두면 흐름을 따라가기 쉽습니다.
 

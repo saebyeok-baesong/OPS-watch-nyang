@@ -22,7 +22,8 @@ MIGRATIONS = Path(__file__).resolve().parents[1] / "migrations"
 WRITER = {"incident": "ingest_app", "security": "ingest_app", "langgraph": "worker_app"}
 TABLES = {
     "incident": {
-        "inf_incident_info": "SELECT, INSERT, UPDATE",
+        # 큐에 넣지 못한 새 장애만 지운다. 히스토리가 있는 장애는 외래 키가 막는다
+        "inf_incident_info": "SELECT, INSERT, UPDATE, DELETE",
         "inf_incident_summary": "SELECT, INSERT, UPDATE",
         "inf_action": "SELECT, INSERT, UPDATE",
         "inf_operator": "SELECT, INSERT, UPDATE",
