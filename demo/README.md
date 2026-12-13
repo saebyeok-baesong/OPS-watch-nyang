@@ -55,7 +55,7 @@ Discord 메시지는 봇 토큰이 없으면 `docker compose -p watchnyang-demo 
 
 이미지는 넷입니다. `watchnyang-api:v1`은 SERVICE `backend/Dockerfile` 그대로, `watchnyang-api:v2`는 v1 위에 회귀 버그 하나를 심은 데모 전용 이미지(`images/api-bad.Dockerfile`, `GET /api/auth/terms`가 `KeyError`로 500), `watchnyang-ops:demo`는 OPS 이미지에 git을 더한 것, `watchnyang-demo-deployer`는 docker CLI와 git입니다.
 
-## 시나리오 1. 나쁜 배포와 롤백 (`scenarios/bad-deploy.sh`)
+## 시나리오 1. 문제가 있는 배포와 롤백 (`scenarios/bad-deploy.sh`)
 
 배포 직후 장애가 나면 롤백 버튼이 붙은 장애 메시지가 오고, 승인하면 이전 이미지로 돌아가 해소됩니다.
 
@@ -72,7 +72,7 @@ AUTO_APPROVE=1 demo/scenarios/bad-deploy.sh  # 묻지 않고 승인한다(리허
 | 4. deployer가 바뀐 `main`을 보고 v1으로 되돌린다 | `GET /api/auth/terms`가 200, Grafana 5xx가 0 | 승인 후 3초 |
 | 5. Loki 규칙 창(1분)이 지나면 알림이 풀리고 OPS가 해소 확인을 단다 | worker 로그의 `✅ 알림 해소 확인 · 롤백 merge 1분 뒤` | 승인 후 70초 안팎 |
 
-끝에 단계별 걸린 시간을 찍습니다. 다시 돌리면 먼저 api를 v1으로 맞추고 앞선 알림이 풀리기를 기다립니다. 앞선 알림이 떠 있는 채로 배포하면 그 알림의 시작 시각이 배포 전이라 롤백 제안이 붙지 않기 때문입니다. 나쁜 배포 -> DB 장애 순서로 돌리기를 권합니다. 거꾸로 하면 사이에 1-3분을 기다릴 수 있습니다.
+끝에 단계별 걸린 시간을 찍습니다. 다시 돌리면 먼저 api를 v1으로 맞추고 앞선 알림이 풀리기를 기다립니다. 앞선 알림이 떠 있는 채로 배포하면 그 알림의 시작 시각이 배포 전이라 롤백 제안이 붙지 않기 때문입니다. 문제가 있는 배포 -> DB 장애 순서로 돌리기를 권합니다. 거꾸로 하면 사이에 1-3분을 기다릴 수 있습니다.
 
 ## 시나리오 2. DB 장애 (`scenarios/db-down.sh`)
 

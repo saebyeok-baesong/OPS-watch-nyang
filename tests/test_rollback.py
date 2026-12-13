@@ -105,7 +105,7 @@ def test_after_the_bot_rollback_the_next_incident_is_not_rolled_back_again(syste
     d = deploy_from_history("api", system.infra.history(20))
     assert d.by_rollback and d.previous == image("api", "a2")
     later = incident().model_copy(update={"deploy": d, "occurred_at": datetime.now(timezone.utc)})
-    assert propose(later, ["api"], WINDOW) is None, "방금 되돌린 나쁜 이미지로 다시 롤백하지 않는다"
+    assert propose(later, ["api"], WINDOW) is None, "방금 되돌린 문제가 있는 이미지로 다시 롤백하지 않는다"
 
 
 def test_non_infra_member_cannot_approve(system, github):

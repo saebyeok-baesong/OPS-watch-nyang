@@ -14,7 +14,7 @@ from app.incident import Deploy
 
 IMAGE_RE = re.compile(r"^[a-z0-9][a-z0-9.\-_/:]*@sha256:[0-9a-f]{64}$")
 APP_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
-# 봇이 merge한 롤백 커밋의 표시. 롤백 직후 또 장애가 나도 '직전 이미지'(방금 되돌린 나쁜 이미지)로 다시 롤백하지 않는다
+# 봇이 merge한 롤백 커밋의 표시. 롤백 직후 또 장애가 나도 '직전 이미지'(방금 되돌린 문제가 있는 이미지)로 다시 롤백하지 않는다
 ROLLBACK_MARK = "[ops-rollback]"
 
 

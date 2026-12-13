@@ -100,7 +100,7 @@ flowchart LR
 
    Discord 토큰이 없으면 메시지 내용이 worker 로그에 `[discord disabled]`로 찍힙니다. 실제 채널로 보내려면 `.env`에 `DISCORD_*`를 채우고 `docker compose --profile discord up -d`로 승인 봇도 띄웁니다.
 
-노트북 한 대에서 WatchNyang api, 알림 규칙, OPS를 같이 띄우고 나쁜 배포와 롤백, DB 장애를 재현하는 통합 데모는 [demo/README.md](demo/README.md)에 있습니다. GitHub과 Argo CD 대신 로컬 git 저장소와 배포 스크립트를 씁니다.
+노트북 한 대에서 WatchNyang api, 알림 규칙, OPS를 같이 띄우고 문제가 있는 배포와 롤백, DB 장애를 재현하는 통합 데모는 [demo/README.md](demo/README.md)에 있습니다. GitHub과 Argo CD 대신 로컬 git 저장소와 배포 스크립트를 씁니다.
 
 ## 환경변수
 
@@ -140,7 +140,7 @@ flowchart LR
 - 같은 장애의 롤백은 한 번만 merge합니다. `inf_action (incident_id, action)` unique 제약이 동시 클릭도 막습니다.
 - merge 직전에 다시 확인합니다. `images.yaml`의 그 앱 이미지가 제안 때와 다르거나 PR에 커밋이 더해졌으면 merge하지 않습니다.
 - 롤백 App은 리뷰 없이 merge하므로 PR 모양도 확인합니다. base가 `main`이 아니거나, `images.yaml` 말고 다른 파일이 바뀌었거나, 그 앱 한 줄 말고 다른 줄이 바뀌었으면 merge하지 않고 메시지에 거부 사유를 답니다.
-- 봇이 되돌린 배포 뒤의 장애에는 롤백을 다시 제안하지 않습니다. 직전 이미지가 방금 되돌린 나쁜 이미지이기 때문입니다.
+- 봇이 되돌린 배포 뒤의 장애에는 롤백을 다시 제안하지 않습니다. 직전 이미지가 방금 되돌린 문제가 있는 이미지이기 때문입니다.
 - 워커가 죽으면 다른 워커가 메시지를 회수하고 체크포인트에서 이어서 처리합니다. 메시지는 한 번만 올라갑니다.
 - 수정안은 SERVICE에 적용하거나 실행하지 않습니다. 코드 읽기 App은 쓰기 권한이 없고, LLM이 준 경로는 받은 소스 디렉터리 밖을 읽지 못합니다.
 - gitleaks와 Trivy가 찾은 비밀값은 저장하지 않습니다. 규칙 ID와 위치만 남깁니다. gitleaks 결과는 모두 CRITICAL입니다.
