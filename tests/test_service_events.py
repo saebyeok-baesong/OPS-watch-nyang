@@ -2,7 +2,11 @@
 import copy
 import uuid
 
-from tests.conftest import MAEMUSAE_TOKEN
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import create_app
+from tests.conftest import MAEMUSAE_TOKEN, WORKER_TOKEN
 from tests.test_ingest import post  # noqa: F401 - fixture
 from tests.test_pipeline import drain, evidence, post as post_alert  # noqa: F401 - evidence 는 fixture
 from tests.test_security_incidents import LOCKED, security_event
@@ -69,3 +73,35 @@ def test_watchnyang_events_are_stored_too(evidence, webhook):  # noqa: F811
     assert "inf.alert.received" in {r[2] for r in infra} and "inf.card.posted" in {r[2] for r in audit}
     assert metric(evidence, 'ingest_events_total{category="infrastructure",event_name="inf.incident.opened",'
                             'service="watchnyang-ops-api"}') == "1.0"
+
+
+SUMMARY = {"service": "maemusae-api", "window_end": "2026-12-15T05:12:00.000Z", "window_sec": 60, "requests": 1234,
+           "server_errors": 5}
+
+
+@pytest.fixture
+def summary(system):
+    client = TestClient(create_app(system.api))
+    return lambda body, headers=MAEMUSAE_TOKEN: client.post("/api/v1/ingest/http-summary", json=body, headers=headers)
+
+
+def test_a_summary_adds_to_the_counters(summary, system):
+    assert (r := summary(SUMMARY)).status_code == 202 and r.json() == {"accepted": True}
+    summary({**SUMMARY, "requests": 6, "server_errors": 0})
+    assert metric(system, 'service_http_requests_total{service="maemusae-api"}') == "1240.0"
+    assert metric(system, 'service_http_server_errors_total{service="maemusae-api"}') == "5.0"
+    with system.db.connection() as conn:
+        assert conn.execute("SELECT count(*) AS n FROM inf_service_event").fetchone()["n"] == 0
+
+
+@pytest.mark.parametrize("bad", [
+    {"server_errors": 1235}, {"requests": -1}, {"requests": 1.5}, {"requests": "12"}, {"window_sec": 0}, {"window_sec": 301},
+    {"window_end": "2026-12-15T05:12:00"}, {"service": "watchnyang-ops-api"}, {"extra": 1},
+])
+def test_a_wrong_summary_is_422_and_counts_nothing(summary, system, bad):
+    assert summary({**SUMMARY, **bad}).status_code == 422
+    assert metric(system, 'service_http_requests_total{service="maemusae-api"}') is None
+
+
+def test_only_maemusae_sends_summaries(summary):
+    assert summary(SUMMARY, headers=WORKER_TOKEN).status_code == 401

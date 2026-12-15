@@ -1,4 +1,4 @@
-"""통합 API. Alertmanager 알림(3단계 접수), 보안 스캔 결과, 공통 형식 이벤트를 받는다.
+"""통합 API. Alertmanager 알림(3단계 접수), 보안 스캔 결과, 공통 형식 이벤트, 서비스의 1분 HTTP 요약을 받는다.
 
 알림은 근거(스택트레이스, Pod 로그와 이벤트, 직전 배포)를 붙여 큐에 넣고 바로 202를 돌려준다.
 보안 결과는 비밀값을 버리고 security 스키마에 쌓는다. 요약은 워커가 하루에 한 번 한다.
@@ -23,7 +23,7 @@ from app.core.fingerprint import fingerprint
 from app.deploys import ImagesFileError, deploy_from_history
 from app.events import Event
 from app.incident import AnalyzeJob, Deploy, Evidence, Incident, ResolvedJob
-from app.ingest import CALLER_SERVICE, ORIGIN_SERVICE, EventBatch, InvalidEvent, check
+from app.ingest import CALLER_SERVICE, ORIGIN_SERVICE, EventBatch, HttpSummary, InvalidEvent, check
 from app.security.findings import SecurityReportIn, Source, parse
 from app.sources.loki import LokiError
 
@@ -214,6 +214,14 @@ def create_app(container: ApiContainer | None = None) -> FastAPI:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, {"rejected": rejected})
         stored, opened = c.ingest(checked)
         return {"stored": stored, "received": len(batch.events), "opened": opened}
+
+    @app.post("/api/v1/ingest/http-summary", status_code=status.HTTP_202_ACCEPTED)
+    def http_summary(body: HttpSummary, sender: Caller = Depends(allow("maemusae")), c: ApiContainer = Depends(get_container)) -> dict:
+        if body.service != CALLER_SERVICE[sender]:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "service: origin")
+        c.metrics.http_requests.labels(service=body.service).inc(body.requests)
+        c.metrics.http_server_errors.labels(service=body.service).inc(body.server_errors)
+        return {"accepted": True}
 
     @app.post("/api/v1/security/{source}", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(allow("security_report"))])
     def security_report(source: Source, body: SecurityReportIn, c: ApiContainer = Depends(get_container)) -> dict:

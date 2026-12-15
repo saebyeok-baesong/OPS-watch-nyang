@@ -17,7 +17,7 @@ from jsonschema import Draft202012Validator
 from psycopg import sql
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictInt, model_validator
 
 from app.events import EVENTS, FILTER
 
@@ -66,6 +66,23 @@ class Item(BaseModel):
 class EventBatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
     events: list[Item] = Field(max_length=MAX_EVENTS)
+
+
+class HttpSummary(BaseModel):
+    """서비스가 1분마다 보내는 HTTP 요청 수. 저장하지 않고 지표만 올린다. 상태 확인과 /metrics 요청은 빼고 센다."""
+
+    model_config = ConfigDict(extra="forbid")
+    service: str
+    window_end: AwareDatetime
+    window_sec: StrictInt = Field(ge=1, le=300)
+    requests: StrictInt = Field(ge=0)
+    server_errors: StrictInt = Field(ge=0)
+
+    @model_validator(mode="after")
+    def _errors_within_requests(self) -> "HttpSummary":
+        if self.server_errors > self.requests:
+            raise ValueError("server_errors > requests")
+        return self
 
 
 class InvalidEvent(ValueError):
