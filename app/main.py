@@ -23,7 +23,7 @@ from app.core.fingerprint import fingerprint
 from app.deploys import ImagesFileError, deploy_from_history
 from app.events import Event
 from app.incident import AnalyzeJob, Deploy, Evidence, Incident, ResolvedJob
-from app.ingest import CALLER_SERVICE, ORIGIN_SERVICE, EventBatch, InvalidEvent, check, history_row
+from app.ingest import CALLER_SERVICE, ORIGIN_SERVICE, EventBatch, InvalidEvent, check
 from app.security.findings import SecurityReportIn, Source, parse
 from app.sources.loki import LokiError
 
@@ -198,7 +198,7 @@ def create_app(container: ApiContainer | None = None) -> FastAPI:
                       c: ApiContainer = Depends(get_container)) -> dict:
         """하나라도 틀리면 아무것도 저장하지 않고 틀린 항목 번호를 돌려준다.
         origin 을 붙여 와치냥의 다른 프로그램 이벤트를 대신 보낼 수 있는 것은 Loki 를 읽는 worker 뿐이다. 매무새는 직접 보낸다."""
-        rows, checked, rejected = [], [], []
+        checked, rejected = [], []
         for index, item in enumerate(batch.events):
             service = CALLER_SERVICE[sender]
             if item.origin:
@@ -210,12 +210,10 @@ def create_app(container: ApiContainer | None = None) -> FastAPI:
                 c.metrics.rejected.labels(service=service or "unknown", reason=str(e)).inc()
                 continue
             checked.append(item.event)
-            if row := history_row(item.event):
-                rows.append(row)
         if rejected:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, {"rejected": rejected})
-        stored = c.event_store.save(rows)
-        return {"stored": stored, "received": len(batch.events), "opened": c.open_security_incidents(checked)}
+        stored, opened = c.ingest(checked)
+        return {"stored": stored, "received": len(batch.events), "opened": opened}
 
     @app.post("/api/v1/security/{source}", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(allow("security_report"))])
     def security_report(source: Source, body: SecurityReportIn, c: ApiContainer = Depends(get_container)) -> dict:

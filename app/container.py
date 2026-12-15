@@ -18,7 +18,7 @@ from app.db import checkpointer, make_pool
 from app.discord.client import DiscordClient
 from app.events import EventLog
 from app.infra import make_redis
-from app.ingest import EventStore, check, history_row
+from app.ingest import EventStore, check
 from app.llm.cost import CostTracker
 from app.llm.router import LLMRouter, default_model_factory
 from app.loki_sweep import LokiSweep
@@ -107,11 +107,16 @@ class ApiContainer(Container):
         """검사를 지난 이벤트 중 보안 규칙에 맞는 것의 새 사건 번호."""
         return [i for e in events if (rule := detect(e)) and (i := self.sec_incidents.open(Detection(rule, e)))]
 
+    def ingest(self, events: list[dict]) -> tuple[int, list[str]]:
+        """검사를 지난 이벤트를 저장하고 처음 받은 것만 센다. (히스토리에 새로 넣은 행 수, 새 보안 사건 번호)"""
+        saved = self.event_store.save(events)
+        for e in saved.new:
+            self.metrics.events.labels(service=e["service"], category=e["category"], event_name=e["event_name"]).inc()
+        return saved.history, self.open_security_incidents(events)
+
     def save_event(self, event: dict) -> None:
         check(event, self.service)
-        if row := history_row(event):
-            self.event_store.save([row])
-        self.open_security_incidents([event])
+        self.ingest([event])
 
 
 class WorkerContainer(Container):

@@ -1,0 +1,71 @@
+"""매무새가 통합 API 로 바로 보내는 이벤트. category 로 나눠 원본을 저장하고 처음 받은 것만 센다."""
+import copy
+import uuid
+
+from tests.conftest import MAEMUSAE_TOKEN
+from tests.test_ingest import post  # noqa: F401 - fixture
+from tests.test_pipeline import drain, evidence, post as post_alert  # noqa: F401 - evidence 는 fixture
+from tests.test_security_incidents import LOCKED, security_event
+
+
+def unhandled(**overrides) -> dict:
+    e = copy.deepcopy(LOCKED)
+    e.update(event_id=str(uuid.uuid4()), category="application", event_name="app.exception.unhandled", level="ERROR",
+             outcome="failure", error={"code": "KEY_ERROR"}, security=dict.fromkeys(LOCKED["security"]), **overrides)
+    e["infra"]["target"].update(namespace="maemusae", app="api", container="api", pod="api-7c9f8d6b5d-x2kqp")
+    return e
+
+
+def stored(c, table: str) -> list[tuple]:
+    with c.db.connection() as conn:
+        return [tuple(r.values()) for r in conn.execute(
+            f"SELECT event_id::text, service, event_name, level, incident_id FROM {table} ORDER BY occurred_at, event_id")]
+
+
+def metric(c, line: str) -> str | None:
+    """line 으로 시작하는 줄의 값."""
+    for row in c.api.metrics.render().decode().splitlines():
+        if row.startswith(line + " "):
+            return row.removeprefix(line + " ")
+    return None
+
+
+EXC = 'ingest_events_total{category="application",event_name="app.exception.unhandled",service="maemusae-api"}'
+LOGIN = 'ingest_events_total{category="security",event_name="auth.login_failed",service="maemusae-api"}'
+
+
+def test_events_go_to_the_table_of_their_category(post, system):  # noqa: F811
+    exc, login = unhandled(), security_event(failed_count=1)
+    assert post(exc, login, headers=MAEMUSAE_TOKEN).json() == {"stored": 0, "received": 2, "opened": []}
+    assert stored(system, "inf_service_event") == [(exc["event_id"], "maemusae-api", "app.exception.unhandled", "ERROR", None)]
+    assert stored(system, "sec_event") == [(login["event_id"], "maemusae-api", "auth.login_failed", "WARN", None)]
+    assert (metric(system, EXC), metric(system, LOGIN)) == ("1.0", "1.0")
+
+
+def test_the_same_event_is_stored_and_counted_once(post, system):  # noqa: F811
+    exc = unhandled()
+    post(exc, exc, headers=MAEMUSAE_TOKEN)
+    post(exc, unhandled(), headers=MAEMUSAE_TOKEN)
+    assert len(stored(system, "inf_service_event")) == 2
+    assert metric(system, EXC) == "2.0"
+
+
+def test_a_rejected_batch_stores_and_counts_nothing(post, system):  # noqa: F811
+    assert post(unhandled(), unhandled(service="watchnyang-ops-api"), headers=MAEMUSAE_TOKEN).status_code == 400
+    assert stored(system, "inf_service_event") == [] and metric(system, EXC) is None
+
+
+def test_a_locked_account_is_stored_and_opens_an_incident(post, system):  # noqa: F811
+    locked = security_event()
+    assert post(locked, headers=MAEMUSAE_TOKEN).json()["opened"] == ["INC-20261130-01"]
+    assert [r[0] for r in stored(system, "sec_event")] == [locked["event_id"]]
+
+
+def test_watchnyang_events_are_stored_too(evidence, webhook):  # noqa: F811
+    post_alert(evidence, webhook, 0)
+    drain(evidence)
+    infra, audit = stored(evidence, "inf_service_event"), stored(evidence, "sec_event")
+    assert {r[1] for r in infra + audit} == {"watchnyang-ops-api", "watchnyang-ops-worker"}
+    assert "inf.alert.received" in {r[2] for r in infra} and "inf.card.posted" in {r[2] for r in audit}
+    assert metric(evidence, 'ingest_events_total{category="infrastructure",event_name="inf.incident.opened",'
+                            'service="watchnyang-ops-api"}') == "1.0"

@@ -58,6 +58,8 @@ class Metrics:
         self.received = Counter("ops_incidents_received", "장애 접수 수", ["deduplicated"],
                                 registry=self.registry)
         self.rejected = Counter("ingest_rejected", "형식이 틀려 저장하지 않은 이벤트 수", ["service", "reason"], registry=self.registry)
+        self.events = Counter("ingest_events", "검사를 지나 처음 저장한 이벤트 수", ["service", "category", "event_name"],
+                              registry=self.registry)
         self.registry.register(QueueCollector(queue))
         self.registry.register(SweepCollector(redis))
 
