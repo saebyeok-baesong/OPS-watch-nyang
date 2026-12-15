@@ -63,7 +63,7 @@ def test_failures_use_the_common_shape(system, webhook, monkeypatch):
 
 def test_refused_rollback_uses_the_common_shape(system, github):
     with_proposal(system)
-    pr = open_pr(system.infra, "inc1", incident(), PLAN)
+    pr = open_pr(system.infra, "inc1", "INF-20261124-01", incident(), PLAN)
     record_click(system.approvals, "inc1", "U-ALICE", Approval(Status.REJECTED, "다른 파일도 바뀌었다", PLAN, pr))
     refused = payloads(system, "inc1")["inf.rollback.refused"]
     assert refused["infra"]["action"] == {"type": "rollback", "result": "rejected", "pr": pr.number}
