@@ -197,7 +197,7 @@ def create_app(container: ApiContainer | None = None) -> FastAPI:
     def ingest_events(batch: EventBatch, sender: Caller = Depends(allow("worker", "approvals")), c: ApiContainer = Depends(get_container)) -> dict:
         """하나라도 틀리면 아무것도 저장하지 않고 틀린 항목 번호를 돌려준다.
         origin 을 붙여 다른 프로그램의 이벤트를 대신 보낼 수 있는 것은 Loki 를 읽는 worker 뿐이다."""
-        rows, rejected = [], []
+        rows, checked, rejected = [], [], []
         for index, item in enumerate(batch.events):
             service = f"watchnyang-ops-{sender}"
             if item.origin:
@@ -208,11 +208,13 @@ def create_app(container: ApiContainer | None = None) -> FastAPI:
                 rejected.append({"index": index, "reason": str(e)})
                 c.metrics.rejected.labels(service=service or "unknown", reason=str(e)).inc()
                 continue
+            checked.append(item.event)
             if row := history_row(item.event):
                 rows.append(row)
         if rejected:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, {"rejected": rejected})
-        return {"stored": c.event_store.save(rows), "received": len(batch.events)}
+        stored = c.event_store.save(rows)
+        return {"stored": stored, "received": len(batch.events), "opened": c.open_security_incidents(checked)}
 
     @app.post("/api/v1/security/{source}", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(allow("security_report"))])
     def security_report(source: Source, body: SecurityReportIn, c: ApiContainer = Depends(get_container)) -> dict:

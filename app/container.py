@@ -26,6 +26,7 @@ from app.metrics import Metrics
 from app.rag.embedder import CachedEmbedder, build_embedder
 from app.rag.ingest import IncrementalIngestor
 from app.rag.retriever import Retriever
+from app.security.incidents import Detection, SecIncidentStore, detect
 from app.security.scans import ScanSync
 from app.security.store import SecurityStore
 from app.sources.loki import LokiClient
@@ -98,10 +99,19 @@ class ApiContainer(Container):
     def event_store(self) -> EventStore:
         return EventStore(self.db)
 
+    @cached_property
+    def sec_incidents(self) -> SecIncidentStore:
+        return SecIncidentStore(self.db)
+
+    def open_security_incidents(self, events: list[dict]) -> list[str]:
+        """검사를 지난 이벤트 중 보안 규칙에 맞는 것의 새 사건 번호."""
+        return [i for e in events if (rule := detect(e)) and (i := self.sec_incidents.open(Detection(rule, e)))]
+
     def save_event(self, event: dict) -> None:
         check(event, self.service)
         if row := history_row(event):
             self.event_store.save([row])
+        self.open_security_incidents([event])
 
 
 class WorkerContainer(Container):
