@@ -85,7 +85,7 @@ class ApiContainer(Container):
 
     @cached_property
     def metrics(self) -> Metrics:
-        return Metrics(self.queue, self.redis)
+        return Metrics(self.queue, self.redis, self.db)
 
     @cached_property
     def store(self) -> IncidentStore:

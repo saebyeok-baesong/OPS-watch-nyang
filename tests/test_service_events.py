@@ -4,8 +4,10 @@ import uuid
 
 import pytest
 from fastapi.testclient import TestClient
+from psycopg_pool import ConnectionPool
 
 from app.main import create_app
+from app.metrics import Metrics
 from tests.conftest import MAEMUSAE_TOKEN, WORKER_TOKEN
 from tests.test_ingest import post  # noqa: F401 - fixture
 from tests.test_pipeline import drain, evidence, post as post_alert  # noqa: F401 - evidence 는 fixture
@@ -105,3 +107,22 @@ def test_a_wrong_summary_is_422_and_counts_nothing(summary, system, bad):
 
 def test_only_maemusae_sends_summaries(summary):
     assert summary(SUMMARY, headers=WORKER_TOKEN).status_code == 401
+
+
+def test_open_security_incidents_are_counted_at_scrape(post, system):  # noqa: F811
+    reused = security_event(event_name="auth.refresh_reused", rule_id="A-03", failed_count=None, lock_threshold=None)
+    post(security_event(), security_event(timestamp="2026-11-30T06:00:00.000Z"), reused, headers=MAEMUSAE_TOKEN)
+    with system.db.connection() as conn:
+        conn.execute("UPDATE sec_incident_info SET status = 'closed' WHERE incident_id = 'INC-20261130-02'")
+    assert metric(system, 'security_incidents_open{service="maemusae-api",severity="P4"}') == "1.0"
+    assert metric(system, 'security_incidents_open{service="maemusae-api",severity="P2"}') == "1.0"
+
+
+def test_metrics_are_served_while_the_database_is_down(system):
+    down = ConnectionPool("postgresql://ops:ops@localhost:1/watchnyang", min_size=1, open=True)
+    try:
+        system.api.__dict__["metrics"] = Metrics(system.api.queue, system.api.redis, down)
+        resp = TestClient(create_app(system.api)).get("/metrics")
+    finally:
+        down.close()
+    assert resp.status_code == 200 and "ops_queue_waiting" in resp.text and "security_incidents_open" not in resp.text
