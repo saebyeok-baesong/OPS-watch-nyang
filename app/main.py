@@ -23,7 +23,7 @@ from app.core.fingerprint import fingerprint
 from app.deploys import ImagesFileError, deploy_from_history
 from app.events import Event
 from app.incident import AnalyzeJob, Deploy, Evidence, Incident, ResolvedJob
-from app.ingest import ORIGIN_SERVICE, EventBatch, InvalidEvent, check, history_row
+from app.ingest import CALLER_SERVICE, ORIGIN_SERVICE, EventBatch, InvalidEvent, check, history_row
 from app.security.findings import SecurityReportIn, Source, parse
 from app.sources.loki import LokiError
 
@@ -194,12 +194,13 @@ def create_app(container: ApiContainer | None = None) -> FastAPI:
         return {"accepted": accepted, "deduplicated": deduplicated, "already_open": already_open, "resolved": resolved}
 
     @app.post("/api/v1/events")
-    def ingest_events(batch: EventBatch, sender: Caller = Depends(allow("worker", "approvals")), c: ApiContainer = Depends(get_container)) -> dict:
+    def ingest_events(batch: EventBatch, sender: Caller = Depends(allow("worker", "approvals", "maemusae")),
+                      c: ApiContainer = Depends(get_container)) -> dict:
         """하나라도 틀리면 아무것도 저장하지 않고 틀린 항목 번호를 돌려준다.
-        origin 을 붙여 다른 프로그램의 이벤트를 대신 보낼 수 있는 것은 Loki 를 읽는 worker 뿐이다."""
+        origin 을 붙여 와치냥의 다른 프로그램 이벤트를 대신 보낼 수 있는 것은 Loki 를 읽는 worker 뿐이다. 매무새는 직접 보낸다."""
         rows, checked, rejected = [], [], []
         for index, item in enumerate(batch.events):
-            service = f"watchnyang-ops-{sender}"
+            service = CALLER_SERVICE[sender]
             if item.origin:
                 service = ORIGIN_SERVICE.get((item.origin.namespace, item.origin.container)) if sender == "worker" else None
             try:

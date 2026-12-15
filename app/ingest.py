@@ -31,12 +31,17 @@ def _end_of_string(node: dict) -> dict:
 VALIDATOR = Draft202012Validator(
     json.loads(Path(__file__).with_name("common-event-1.0.schema.json").read_text(), object_hook=_end_of_string))
 
+# 토큰 -> 그 토큰으로 보낼 수 있는 service
+CALLER_SERVICE = {
+    "worker": "watchnyang-ops-worker",
+    "approvals": "watchnyang-ops-approvals",
+    "maemusae": "maemusae-api",
+}
 # 로그가 나온 컨테이너 -> 그 컨테이너가 쓸 수 있는 service. 라벨은 Alloy 가 붙여서 프로그램이 속일 수 없다
 ORIGIN_SERVICE = {
     ("watchnyang", "api"): "watchnyang-ops-api",
     ("watchnyang", "worker"): "watchnyang-ops-worker",
     ("watchnyang", "approvals"): "watchnyang-ops-approvals",
-    ("maemusae", "api"): "maemusae-api",
 }
 
 
@@ -99,8 +104,12 @@ def check(event: Any, service: str | None) -> None:
         datetime.fromisoformat(event["timestamp"])
     except ValueError:
         raise InvalidEvent("timestamp: date") from None
-    if event["event_name"].startswith("inf.") and event["event_name"] not in EVENTS:
-        raise InvalidEvent("event_name: unknown")
+    if event["event_name"].startswith("inf."):
+        if event["event_name"] not in EVENTS:
+            raise InvalidEvent("event_name: unknown")
+        # inf. 이벤트는 와치냥 자신의 것이다. 장애 히스토리에 들어가고 W- 규칙이 본다
+        if not service.startswith("watchnyang-ops-"):
+            raise InvalidEvent("event_name: service")
 
 
 def history_row(event: dict) -> HistoryRow | None:

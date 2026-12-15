@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from app.ingest import MAX_EVENTS
 from app.main import create_app
-from tests.conftest import APPROVALS_TOKEN, ROOT, SECURITY_TOKEN, TOKEN, WORKER_TOKEN
+from tests.conftest import APPROVALS_TOKEN, MAEMUSAE_TOKEN, ROOT, SECURITY_TOKEN, TOKEN, WORKER_TOKEN
 from tests.test_events import lines
 from tests.test_incident_schema import incident
 from tests.test_pipeline import drain, evidence, post as post_alert  # noqa: F401 - evidence 는 fixture
@@ -103,6 +103,22 @@ def test_only_the_worker_relays_and_the_container_label_decides_the_service(post
     assert reasons(post(event(service="maemusae-api"), origin=API)) == [(0, "service: origin")]
     assert reasons(post(event(), origin={"namespace": "maemusae", "container": "worker"})) == [(0, "service: origin")]
     assert reasons(post(event(service="watchnyang-ops-api"), origin=API, headers=APPROVALS_TOKEN)) == [(0, "service: origin")]
+
+
+def test_maemusae_sends_only_its_own_events_and_never_relays(post, event, system):
+    from tests.test_security_incidents import security_event
+
+    assert post(security_event(), headers=MAEMUSAE_TOKEN).status_code == 200
+    assert reasons(post(event(), headers=MAEMUSAE_TOKEN)) == [(0, "service: origin")]
+    assert reasons(post(security_event(), origin={"namespace": "maemusae", "container": "api"}, headers=MAEMUSAE_TOKEN)) == \
+        [(0, "service: origin")]
+    assert reasons(post(event(service="watchnyang-ops-api"), origin=API, headers=MAEMUSAE_TOKEN)) == [(0, "service: origin")]
+
+
+def test_inf_events_belong_to_watchnyang(post, event, system):
+    """매무새가 와치냥 장애 히스토리에 행을 넣거나 W- 규칙 사건을 열지 못한다."""
+    assert reasons(post(event(service="maemusae-api"), headers=MAEMUSAE_TOKEN)) == [(0, "event_name: service")]
+    assert history(system) == []
 
 
 @pytest.mark.parametrize("headers", [{}, TOKEN, SECURITY_TOKEN])

@@ -30,6 +30,7 @@ TOKEN = {"Authorization": "Bearer am-token"}
 SECURITY_TOKEN = {"Authorization": "Bearer sec-token"}
 WORKER_TOKEN = {"Authorization": "Bearer worker-token"}
 APPROVALS_TOKEN = {"Authorization": "Bearer approvals-token"}
+MAEMUSAE_TOKEN = {"Authorization": "Bearer maemusae-token"}
 INFRA_ROLE = "R-INFRA"
 FIXTURE = ROOT / "tests" / "fixtures" / "alertmanager-webhook.json"
 # 픽스처 알림(api 예외)이 05:12:30에 시작됐다. api는 그 4분 전에 배포됐다
@@ -46,6 +47,7 @@ def format_errors(payload: dict) -> list[str]:
 def settings(**overrides) -> Settings:
     return Settings(
         _env_file=None, alertmanager_token="am-token", security_report_token="sec-token", worker_token="worker-token", approvals_token="approvals-token",
+        maemusae_token="maemusae-token",
         redis_url="fakeredis://", database_url=DATABASE,
         embedding_provider="hash", light_model="fake:light", heavy_model="fake:heavy",
         model_prices={"fake:light": [1.0, 2.0], "fake:heavy": [10.0, 30.0]},
