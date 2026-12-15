@@ -111,7 +111,7 @@ log.setLevel(logging.INFO)
 @dataclass(frozen=True)
 class Event:
     name: str
-    incident_id: str | None = None  # 내부 hex ID. 로그에는 display_id(INF-YYYYMMDD-NN)로 바꿔 남긴다
+    incident_id: str | None = None  # 내부 hex ID. 로그에는 display_id(INF-YYYYMMDD-NNN)로 바꿔 남긴다
     key: str | None = None  # 같은 일을 다시 낼 때 같은 event_id 가 되게 하는 값. 없으면 매번 새 ID
     level: Level | None = None
     outcome: Outcome = "success"
