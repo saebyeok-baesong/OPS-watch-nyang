@@ -39,7 +39,7 @@ class IncidentReader:
         return IncidentRecord.model_validate(row) if row else None
 
     def display_id(self, incident_id: str) -> str | None:
-        """화면과 이벤트에 쓰는 번호(INF-YYYYMMDD-NN)."""
+        """화면과 이벤트에 쓰는 번호(INF-YYYYMMDD-NNN)."""
         with self.pool.connection() as conn:
             row = conn.execute("SELECT display_id FROM inf_incident_info WHERE incident_id = %s", (incident_id,)).fetchone()
         return row["display_id"] if row else None
@@ -82,7 +82,7 @@ class IncidentStore(IncidentReader):
                 """INSERT INTO inf_incident_info (incident_id, display_id, fingerprint, alertname, alert_fingerprint, app,
                                                   namespace, severity, message, occurred_at, incident, status)
                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'queued')""",
-                (incident_id, f"INF-{row['day']}-{row['n']:02d}", fp, inc.alertname, inc.alert_fingerprint, inc.app,
+                (incident_id, f"INF-{row['day']}-{row['n']:03d}", fp, inc.alertname, inc.alert_fingerprint, inc.app,
                  inc.namespace, inc.severity, inc.message, inc.occurred_at, Jsonb(inc.model_dump(mode="json"))),
             )
 

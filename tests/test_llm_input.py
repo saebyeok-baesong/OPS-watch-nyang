@@ -9,7 +9,7 @@ from tests import fakes
 from tests.test_fix import service  # noqa: F401 - fixture
 from tests.test_pipeline import drain, evidence, post  # noqa: F401 - evidence 는 fixture
 
-RECORD = {"display_id": "INF-20261204-01", "status": "running", "prev_24h_incidents": 0}
+RECORD = {"display_id": "INF-20261204-001", "status": "running", "prev_24h_incidents": 0}
 
 
 def capture(c, llm_calls) -> dict:
