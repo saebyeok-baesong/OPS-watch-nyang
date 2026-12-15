@@ -9,12 +9,14 @@ WatchNyang의 AI 장애 대응 자동화입니다. Alertmanager 경보를 받아
 ```mermaid
 flowchart LR
     subgraph EKS
-      API_APP[WatchNyang api, web<br/>JSON 로그] --> LOKI[Loki]
+      API_APP[매무새 api, web<br/>JSON 로그] --> LOKI[Loki]
       KSM[kube-state-metrics] --> PROM[Prometheus]
       LOKI -->|ruler| AM[Alertmanager]
       PROM --> AM
     end
     AM -->|webhook, Bearer| HOOK[api<br/>3 접수]
+    API_APP -->|이벤트, 1분 요약, Bearer| HOOK
+    HOOK -->|/metrics| PROM
     HOOK -->|근거 조회| LOKI
     HOOK -->|images.yaml 이력| INFRA[(INFRA 레포)]
     HOOK -->|XADD| Q[(Redis Streams)]
@@ -35,7 +37,7 @@ flowchart LR
 
 | 단계 | 하는 일 | 코드 |
 | --- | --- | --- |
-| 1 감지 | 5xx 비율, 처리 못 한 예외(Loki 규칙), 준비 상태(DB) 실패, CrashLoop, OOMKilled. 규칙은 INFRA에 둔다 | [docs/alerting.md](docs/alerting.md) |
+| 1 감지 | 5xx 비율과 처리 못 한 예외(매무새가 통합 API 로 보낸 것을 센 지표의 Prometheus 규칙), 준비 상태(DB) 실패, CrashLoop, OOMKilled. 규칙은 INFRA에 둔다 | [docs/alerting.md](docs/alerting.md) |
 | 2 전달 | Alertmanager가 같은 장애를 묶고, 예외 경보가 뜨면 5xx 경보를 막고, Bearer 토큰으로 보낸다 | [docs/alerting.md](docs/alerting.md) |
 | 3 접수 | payload 파싱, 지문 중복 제거, 스택트레이스와 Pod 로그, Pod 이벤트, 직전 배포를 붙여 큐에 넣고 202 | `app/main.py`, `app/alerts.py` |
 | 4 분석 | 분류(경량 모델, 지문 캐시) -> 런북 검색(pgvector + 키워드) -> 코드 수정이 필요하면 스택트레이스 위치의 SERVICE 코드로 원인 분석 -> 수정 코드 생성(고성능 모델, diff가 아니면 사유를 붙여 한 번 더) -> diff 분석(바뀐 함수, 시그니처 변경) -> 영향 범위(import 그래프 역추적, 위험도). 장애당 비용 상한 | `app/graph/`, `app/llm/`, `app/rag/`, `app/analysis/` |
@@ -51,9 +53,9 @@ flowchart LR
 | `app/alerts.py` | Alertmanager payload 파싱과 알림 종류 표 `ALERT_KINDS`. 표 하나가 대상 라벨, 수집할 근거, 롤백 여부를 정한다 |
 | `app/deploys.py` | INFRA `images.yaml` 계약(파싱, 한 줄 바꾸기)과 git 이력에서 직전 배포 찾기 |
 | `app/rollback.py` | 롤백 제안 조건, PR 내용, 승인 처리(권한, 중복, 제안 뒤 변경 확인, PR 열기, PR diff 확인, merge) |
-| `app/main.py` | api 진입점. 알림 webhook, kube-bench 결과 webhook, 장애 조회, `/livez`, `/readyz`, `/metrics` |
-| `app/events.py`, `app/ingest.py` | 공통 이벤트를 stdout 에 남기는 쪽과, 통합 API 에서 검사해 장애 히스토리에 넣는 쪽. 저장이 실패해도 로그를 다시 보내면 같은 행이 된다 |
-| `app/records.py`, `app/api_client.py`, `app/auth.py` | worker 와 승인 봇이 저장하는 주소와 그것을 부르는 쪽, 프로그램별 토큰 |
+| `app/main.py` | api 진입점. 알림 webhook, kube-bench 결과 webhook, 공통 이벤트(`POST /api/v1/events`), 서비스 1분 요약(`POST /api/v1/ingest/http-summary`), 장애 조회, `/livez`, `/readyz`, `/metrics` |
+| `app/events.py`, `app/ingest.py` | 공통 이벤트를 stdout 에 남기는 쪽과, 통합 API 에서 검사해 원본(`sec_event`, `inf_service_event`)과 장애 히스토리에 넣고 세는 쪽. 저장이 실패해도 로그를 다시 보내면 같은 행이 된다 |
+| `app/records.py`, `app/api_client.py`, `app/auth.py` | worker 와 승인 봇이 저장하는 주소와 그것을 부르는 쪽, 프로그램별 토큰(매무새 포함) |
 | `app/container.py` | 프로그램별 의존성 조립. DB 에 쓰는 구성 요소는 `ApiContainer` 에만 있다 |
 | `app/loki_sweep.py` | 저장하지 못한 이벤트를 Loki 에서 읽어 다시 보낸다 |
 | `app/worker.py` | worker 진입점. 큐 소비, 그래프 실행, 롤백 제안, 메시지 게시, 해소 확인, 보안 보고 시각 확인 |
@@ -111,8 +113,9 @@ flowchart LR
 | `ALERTMANAGER_TOKEN` | api | Alertmanager가 `Authorization: Bearer`로 보내는 값 |
 | `SECURITY_REPORT_TOKEN` | api | kube-bench Job이 보내는 값. 장애 접수 토큰과 나눴다 |
 | `WORKER_TOKEN`, `APPROVALS_TOKEN` | api와 각 프로그램 | worker와 승인 봇이 통합 API 에 보낼 때 쓰는 값. 서로의 이름으로 보낼 수 없게 나눴다 |
+| `MAEMUSAE_TOKEN` | api | 매무새 api 가 이벤트와 1분 요약을 보낼 때 쓰는 값. 매무새 쪽 `OPS_INGEST_TOKEN` 과 같다. 이 토큰의 이벤트는 `service` 가 `maemusae-api` 여야 한다 |
 | `REDIS_URL` | api, worker | 큐와 캐시 |
-| `DATABASE_URL` | api, worker, migrate | RDS ops 의 DB `watchnyang`. 스키마 `incident`(장애, 런북 벡터, LLM 호출, 조치), `security`(스캔 결과, 일일 보고, 가져온 S3 키), `langgraph`(체크포인트) |
+| `DATABASE_URL` | api, worker, migrate | RDS ops 의 DB `watchnyang`. 스키마 `incident`(장애, 보안 사건, 받은 이벤트 원본, 런북 벡터, LLM 호출, 조치), `security`(스캔 결과, 일일 보고, 가져온 S3 키), `langgraph`(체크포인트) |
 | `OPS_API_URL` | worker, approvals | 저장을 보낼 통합 API 주소 |
 | `DB_IAM_AUTH`, `DB_POOL_MAX` | api, worker, migrate | `true`면 비밀번호 대신 IAM 토큰으로 접속한다. 프로세스 하나의 최대 연결 수(기본 4) |
 | `OPENAI_API_KEY` | worker | LLM 호출 |
