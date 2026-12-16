@@ -225,7 +225,7 @@ def create_app(container: ApiContainer | None = None) -> FastAPI:
         run_id = c.security.record_run(source, body.target, body.run_url, findings)
         return {"run_id": run_id, "findings": len(findings)}
 
-    @app.get("/api/v1/incidents/{incident_id}", dependencies=[Depends(allow("alertmanager", "approvals"))])
+    @app.get("/api/v1/incidents/{incident_id}", dependencies=[Depends(allow("alertmanager", "approvals", "fullstack"))])
     def get_incident(incident_id: str, c: ApiContainer = Depends(get_container)) -> dict:
         record = c.store.get(incident_id)
         if record is None:
