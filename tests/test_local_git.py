@@ -67,7 +67,7 @@ def main_images(infra) -> dict[str, str]:
 def with_proposal(c):
     """승인 봇이 PR을 열고 merge 전에 죽은 뒤와 같은 상태. 다시 승인하면 이 PR을 이어서 쓴다."""
     with_plan(c)
-    rollback.open_pr(c.infra, "inc1", incident(), PLAN)
+    rollback.open_pr(c.infra, "inc1", "INF-20261124-01", incident(), PLAN)
 
 
 def test_history_gives_the_deploy_and_the_previous_image(repo):
@@ -78,8 +78,8 @@ def test_history_gives_the_deploy_and_the_previous_image(repo):
 
 
 def test_rollback_pr_is_a_branch_and_opening_it_again_is_a_no_op(local):
-    pr = rollback.open_pr(local.infra, "inc1", incident(), PLAN)
-    again = rollback.open_pr(local.infra, "inc1", incident(), PLAN)
+    pr = rollback.open_pr(local.infra, "inc1", "INF-20261124-01", incident(), PLAN)
+    again = rollback.open_pr(local.infra, "inc1", "INF-20261124-01", incident(), PLAN)
 
     assert pr == again and pr.number == 1 and pr.url == "http://localhost/local-gitops/pulls/1"
     assert main_images(local.infra)["api"] == image("api", "a2"), "승인 전에는 main을 바꾸지 않는다"

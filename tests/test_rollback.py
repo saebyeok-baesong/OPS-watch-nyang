@@ -4,7 +4,7 @@ import pytest
 
 from app import rollback
 from app.deploys import parse_images
-from app.incident import Deploy, Incident
+from app.incident import Deploy, Evidence, Incident
 from app.rollback import RollbackPlan, Status, approve, propose
 from tests.conftest import DEPLOYED_AT, INFRA_ROLE
 from tests.fakes import image
@@ -38,8 +38,8 @@ def test_rollback_is_proposed_only_right_after_a_deploy(inc, expected):
 
 def test_rollback_pr_changes_only_the_app_line_and_is_idempotent(system, github):
     before = parse_images(github.main_images_text())
-    pr = rollback.open_pr(system.infra, "inc1", incident(), PLAN)
-    again = rollback.open_pr(system.infra, "inc1", incident(), PLAN)
+    pr = rollback.open_pr(system.infra, "inc1", "INF-20261124-01", incident(), PLAN)
+    again = rollback.open_pr(system.infra, "inc1", "INF-20261124-01", incident(), PLAN)
 
     assert pr == again and len(github.pulls) == 1
     assert pr.url.endswith("/INFRA-watch-nyang/pull/1")
@@ -210,8 +210,25 @@ def test_diff_must_be_exactly_the_planned_line():
 
 def test_pr_not_targeting_main_is_not_merged(system, github):
     with_proposal(system)
-    rollback.open_pr(system.infra, "inc1", incident(), PLAN)
+    rollback.open_pr(system.infra, "inc1", "INF-20261124-01", incident(), PLAN)
     github.pulls[0]["base"] = "release"
     github.branches["release"] = list(github.branches["main"])
     result = approve(system.approvals.store, system.infra, "inc1", "U-ALICE", [INFRA_ROLE], [INFRA_ROLE])
     assert result.status == Status.REJECTED and "release" in result.detail
+
+
+def test_rollback_pr_states_its_evidence_without_raw_logs(system, github):
+    inc = incident().model_copy(update={
+        "message": "[api] 처리하지 못한 예외 user=kim@example.com",
+        "evidence": Evidence(stacktrace="Traceback ... kim@example.com", exception_lines=12, access_5xx=None)})
+    c = system
+    c.api.store.create("inc1", "fp", inc)
+    c.api.store.set_status("inc1", "analyzed", None, {"rollback_plan": PLAN.model_dump(mode="json")})
+    approve(c.approvals.store, c.infra, "inc1", "U-ALICE", [INFRA_ROLE], [INFRA_ROLE])
+
+    body = github.pulls[0]["body"]
+    display_id = c.api.store.display_id("inc1")
+    assert f"장애 `{display_id}`" in body and "배포 4분 뒤" in body
+    assert "| 예외 로그 | 12건" in body and "| 5xx 응답 | 세지 못함" in body and "| 스택트레이스 | 있음 |" in body
+    assert "2026-11-24 14:08:00 KST" in body, "배포 시각은 한국 시간이다"
+    assert "Traceback" not in body and "kim@example.com" not in body, "공개 저장소에 로그 원문과 개인정보를 남기지 않는다"

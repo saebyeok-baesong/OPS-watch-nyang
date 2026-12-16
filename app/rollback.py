@@ -8,6 +8,7 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
+from zoneinfo import ZoneInfo
 
 import yaml
 from pydantic import BaseModel
@@ -16,6 +17,7 @@ from app.alerts import ALERT_KINDS
 from app.api_client import ApiUnavailable
 from app.deploys import ROLLBACK_MARK, ImagesFileError, parse_images
 from app.incident import Incident
+from app.llm.mask import mask
 from app.sources.github import PullRequest
 
 log = logging.getLogger(__name__)
@@ -53,10 +55,33 @@ def pr_title(plan: RollbackPlan) -> str:
     return f"ops: {plan.app} 롤백 {short(plan.from_image)} -> {short(plan.to_image)}"
 
 
-def pr_body(incident_id: str, inc: Incident, plan: RollbackPlan) -> str:
-    return (f"장애 `{incident_id}` ({inc.alertname})가 배포 직후에 시작되어 직전 이미지로 되돌립니다.\n\n"
-            f"- 앱: `{plan.app}`\n- 지금: `{plan.from_image}` (배포 {plan.deployed_at.isoformat()})\n"
-            f"- 되돌릴 이미지: `{plan.to_image}`\n\n"
+KST = ZoneInfo("Asia/Seoul")
+
+
+def _kst(at: datetime) -> str:
+    return at.astimezone(KST).strftime("%Y-%m-%d %H:%M:%S KST")
+
+
+def _count(n: int | None) -> str:
+    return "세지 못함" if n is None else f"{n}건"
+
+
+def pr_body(display_id: str, inc: Incident, plan: RollbackPlan) -> str:
+    """INFRA 는 공개 저장소다. 로그 원문은 넣지 않고 수치만 넣는다. 원문은 장애 기록에 있다."""
+    ev, minutes = inc.evidence, int((inc.occurred_at - plan.deployed_at).total_seconds() // 60)
+    return (f"장애 `{display_id}` ({inc.alertname})가 `{plan.app}` 배포 {minutes}분 뒤에 시작되어 직전 이미지로 되돌립니다.\n\n"
+            f"- 지금: `{plan.from_image}`\n- 되돌릴 이미지: `{plan.to_image}`\n\n"
+            "## 롤백 근거\n\n"
+            "| 항목 | 값 |\n| --- | --- |\n"
+            f"| 알림 | `{inc.alertname}` ({inc.severity}). 배포 직후 나면 롤백을 제안하는 알림이다 |\n"
+            f"| 알림 내용 | {mask(inc.message)[:200].replace('|', '/')} |\n"
+            f"| 배포 | {_kst(plan.deployed_at)} |\n"
+            f"| 장애 시작 | {_kst(inc.occurred_at)} (배포 {minutes}분 뒤) |\n"
+            f"| 예외 로그 | {_count(ev.exception_lines)} (알림 5분 전부터 접수까지) |\n"
+            f"| 5xx 응답 | {_count(ev.access_5xx)} (같은 범위) |\n"
+            f"| 스택트레이스 | {'있음' if ev.stacktrace else '없음'} |\n\n"
+            "대상과 이미지는 알림 라벨과 이 저장소의 git 이력으로만 정했다. AI 분석 결과는 쓰지 않았다. "
+            "로그 원문과 AI 분석은 와치냥 장애 기록에 있다.\n\n"
             "승인 역할을 가진 사람이 Discord 장애 알림에서 승인해 장애 대응 봇이 열고 merge합니다. Discord 승인이 사람 리뷰입니다.")
 
 
@@ -64,9 +89,9 @@ def merge_title(plan: RollbackPlan, number: int) -> str:
     return f"ops: {plan.app} 롤백 {ROLLBACK_MARK} (#{number})"
 
 
-def open_pr(infra, incident_id: str, inc: Incident, plan: RollbackPlan) -> PullRequest:
+def open_pr(infra, incident_id: str, display_id: str, inc: Incident, plan: RollbackPlan) -> PullRequest:
     return infra.open_rollback_pr(branch_name(incident_id, plan.app), plan.app, plan.to_image, pr_title(plan),
-                                  pr_body(incident_id, inc, plan))
+                                  pr_body(display_id, inc, plan))
 
 
 class Status(StrEnum):
@@ -112,7 +137,7 @@ def approve(store, infra, incident_id: str, approver: str, approver_roles: list[
     except ApiUnavailable as e:
         return Approval(Status.UNAVAILABLE, str(e), plan)
 
-    result = _execute(infra, incident_id, record.incident, plan)
+    result = _execute(infra, incident_id, record.display_id, record.incident, plan)
     try:
         store.finish_action(incident_id, ACTION, result.status, result.detail[-4000:])
     except ApiUnavailable:
@@ -120,13 +145,13 @@ def approve(store, infra, incident_id: str, approver: str, approver_roles: list[
     return result
 
 
-def _execute(infra, incident_id: str, inc: Incident, plan: RollbackPlan) -> Approval:
+def _execute(infra, incident_id: str, display_id: str, inc: Incident, plan: RollbackPlan) -> Approval:
     pr = None
     try:
         now = infra.current_images().get(plan.app)
         if now != plan.from_image:
             return Approval(Status.STALE, f"제안 뒤 {plan.app} 이미지가 바뀌었다(제안 {short(plan.from_image)}, 지금 {short(now or '-')}). merge하지 않았다", plan)
-        pr = infra.pull(open_pr(infra, incident_id, inc, plan).number)
+        pr = infra.pull(open_pr(infra, incident_id, display_id, inc, plan).number)
         if pr.merged:
             return Approval(Status.MERGED, f"PR #{pr.number}은 이미 merge되어 있다", plan, pr)
         if pr.state != "open":
