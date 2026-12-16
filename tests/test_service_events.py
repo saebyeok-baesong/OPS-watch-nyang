@@ -63,7 +63,7 @@ def test_a_rejected_batch_stores_and_counts_nothing(post, system):  # noqa: F811
 
 def test_a_locked_account_is_stored_and_opens_an_incident(post, system):  # noqa: F811
     locked = security_event()
-    assert post(locked, headers=MAEMUSAE_TOKEN).json()["opened"] == ["INC-20261130-01"]
+    assert post(locked, headers=MAEMUSAE_TOKEN).json()["opened"] == ["INC-20261130-001"]
     assert [r[0] for r in stored(system, "sec_event")] == [locked["event_id"]]
 
 
@@ -113,7 +113,7 @@ def test_open_security_incidents_are_counted_at_scrape(post, system):  # noqa: F
     reused = security_event(event_name="auth.refresh_reused", rule_id="A-03", failed_count=None, lock_threshold=None)
     post(security_event(), security_event(timestamp="2026-11-30T06:00:00.000Z"), reused, headers=MAEMUSAE_TOKEN)
     with system.db.connection() as conn:
-        conn.execute("UPDATE sec_incident_info SET status = 'closed' WHERE incident_id = 'INC-20261130-02'")
+        conn.execute("UPDATE sec_incident_info SET status = 'closed' WHERE incident_id = 'INC-20261130-002'")
     assert metric(system, 'security_incidents_open{service="maemusae-api",severity="P4"}') == "1.0"
     assert metric(system, 'security_incidents_open{service="maemusae-api",severity="P2"}') == "1.0"
 
