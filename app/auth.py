@@ -7,7 +7,7 @@ from fastapi import Depends, Header, HTTPException, Request, status
 
 from app.container import ApiContainer
 
-Caller = Literal["alertmanager", "security_report", "worker", "approvals"]
+Caller = Literal["alertmanager", "security_report", "worker", "approvals", "fullstack"]
 
 
 def get_container(request: Request) -> ApiContainer:

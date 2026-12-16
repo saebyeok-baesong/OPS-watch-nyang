@@ -111,6 +111,7 @@ flowchart LR
 | `ALERTMANAGER_TOKEN` | api | Alertmanager가 `Authorization: Bearer`로 보내는 값 |
 | `SECURITY_REPORT_TOKEN` | api | kube-bench Job이 보내는 값. 장애 접수 토큰과 나눴다 |
 | `WORKER_TOKEN`, `APPROVALS_TOKEN` | api와 각 프로그램 | worker와 승인 봇이 통합 API 에 보낼 때 쓰는 값. 서로의 이름으로 보낼 수 없게 나눴다 |
+| `FULLSTACK_TOKEN` | api | 풀스택이 Postman 으로 `GET /api/v1/incidents/{id}` 만 부를 때 쓰는 값. 비우면 꺼진다 |
 | `REDIS_URL` | api, worker | 큐와 캐시 |
 | `DATABASE_URL` | api, worker, migrate | RDS ops 의 DB `watchnyang`. 스키마 `incident`(장애, 런북 벡터, LLM 호출, 조치), `security`(스캔 결과, 일일 보고, 가져온 S3 키), `langgraph`(체크포인트) |
 | `OPS_API_URL` | worker, approvals | 저장을 보낼 통합 API 주소 |
