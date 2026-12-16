@@ -211,8 +211,11 @@ def create_app(container: ApiContainer | None = None) -> FastAPI:
                 continue
             checked.append(item.event)
         if rejected:
+            log.warning("events rejected: sender=%s received=%d rejected=%s", sender, len(batch.events), rejected)
             raise HTTPException(status.HTTP_400_BAD_REQUEST, {"rejected": rejected})
         stored, opened = c.ingest(checked)
+        log.info("events received: sender=%s received=%d stored=%d opened=%s names=%s", sender, len(batch.events), stored,
+                 opened, sorted({e.get("event_name") for e in checked if isinstance(e, dict)}))
         return {"stored": stored, "received": len(batch.events), "opened": opened}
 
     @app.post("/api/v1/ingest/http-summary", status_code=status.HTTP_202_ACCEPTED)
@@ -221,6 +224,8 @@ def create_app(container: ApiContainer | None = None) -> FastAPI:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "service: origin")
         c.metrics.http_requests.labels(service=body.service).inc(body.requests)
         c.metrics.http_server_errors.labels(service=body.service).inc(body.server_errors)
+        log.info("http summary received: service=%s window_end=%s requests=%d server_errors=%d",
+                 body.service, body.window_end.isoformat(), body.requests, body.server_errors)
         return {"accepted": True}
 
     @app.post("/api/v1/security/{source}", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(allow("security_report"))])
