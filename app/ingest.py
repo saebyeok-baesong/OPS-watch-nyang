@@ -36,6 +36,7 @@ ORIGIN_SERVICE = {
     ("watchnyang", "api"): "watchnyang-ops-api",
     ("watchnyang", "worker"): "watchnyang-ops-worker",
     ("watchnyang", "approvals"): "watchnyang-ops-approvals",
+    ("maemusae", "api"): "maemusae-api",
 }
 
 

@@ -1,0 +1,87 @@
+{
+  "schema_version": "1.0",
+  "event_id": "3b0c2f6e-1d4a-4c8e-9a51-6f2e7d9b0c14",
+  "timestamp": "2026-11-30T05:12:30.120Z",
+  "tenant_id": "watchnyang-default",
+  "service": "maemusae-api",
+  "environment": "development",
+  "source": "application",
+  "category": "security",
+  "event_name": "auth.login_failed",
+  "level": "WARN",
+  "outcome": "failure",
+  "request_id": "req-91c2",
+  "incident_id": null,
+  "actor": {
+    "ref": null
+  },
+  "error": {
+    "code": "ACCOUNT_LOCKED"
+  },
+  "security": {
+    "rule_id": "A-01",
+    "subject_ref": "login_v1_e15de3321c54ab59468c8ce1f2c7675e272411070b0ca6eb46a8629e03e05671",
+    "ip_ref": "ip_v1_800c32867daeacd7817e79ddcc563e0126dc52a77d1728a7d793b1d111ad089a",
+    "session_ref": null,
+    "resource_type": null,
+    "resource_ref": null,
+    "failed_count": 5,
+    "lock_threshold": 5,
+    "revoked_count": null
+  },
+  "infra": {
+    "alert": {
+      "name": null,
+      "fingerprint": null,
+      "severity": null,
+      "status": null,
+      "group_size": null,
+      "deduplicated": null
+    },
+    "target": {
+      "cluster": null,
+      "namespace": null,
+      "app": null,
+      "container": null,
+      "pod": null
+    },
+    "deploy": {
+      "image": null,
+      "previous": null,
+      "commit": null,
+      "deployed_at": null,
+      "by_rollback": null
+    },
+    "ai": {
+      "node": null,
+      "model": null,
+      "tokens_in": null,
+      "tokens_out": null,
+      "usd_micros": null,
+      "cache_hit": null,
+      "llm_call_id": null,
+      "doc_count": null,
+      "spent_usd_micros": null
+    },
+    "evidence": {
+      "has_stacktrace": null
+    },
+    "action": {
+      "type": null,
+      "result": null,
+      "pr": null
+    },
+    "elapsed_sec": null,
+    "reason_code": null,
+    "report_hash": null
+  },
+  "privacy": {
+    "policy_version": "2.0",
+    "key_version": "v1",
+    "status": "sanitized",
+    "methods": [
+      "field_policy",
+      "hmac"
+    ]
+  }
+}

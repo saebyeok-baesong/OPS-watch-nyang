@@ -32,6 +32,9 @@ TABLES = {
         "inf_incident_history": "SELECT, INSERT",
         "inf_action_click": "SELECT, INSERT",
         "llm_calls": "SELECT, INSERT",
+        "sec_incident_info": "SELECT, INSERT, UPDATE",
+        "sec_incident_summary": "SELECT, INSERT, UPDATE",
+        "sec_incident_history": "SELECT, INSERT",
         # 런북을 고치면 옛 조각을 지운다
         "inf_document": "SELECT, INSERT, UPDATE, DELETE",
         "alembic_version": "SELECT",
