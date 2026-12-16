@@ -32,7 +32,7 @@ CREATE TYPE sec_timeline_type_t   AS ENUM (
 );
 
 CREATE TABLE sec_incident_info (
-  incident_id           text PRIMARY KEY CHECK (incident_id ~ '^INC-[0-9]{8}-[0-9]{2,}$'),
+  incident_id           text PRIMARY KEY CHECK (incident_id ~ '^INC-[0-9]{8}-[0-9]{3}$'),
   service               text NOT NULL,
   title                 text NOT NULL,
   rule_id               text NOT NULL,

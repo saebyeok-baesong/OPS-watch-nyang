@@ -31,9 +31,9 @@ def incidents(c) -> list[dict]:
 
 def test_account_lock_opens_one_incident_however_often_it_arrives(post, system):  # noqa: F811
     locked = security_event()
-    assert post(locked, origin=MAEMUSAE).json()["opened"] == ["INC-20261130-01"]
+    assert post(locked, origin=MAEMUSAE).json()["opened"] == ["INC-20261130-001"]
     assert post(locked, locked, origin=MAEMUSAE).json()["opened"] == []
-    assert incidents(system) == [{"incident_id": "INC-20261130-01", "service": "maemusae-api", "rule_id": "A-01",
+    assert incidents(system) == [{"incident_id": "INC-20261130-001", "service": "maemusae-api", "rule_id": "A-01",
                                   "severity": "P4", "status": "detected", "data_exposure": "unknown",
                                   "entry_type": "detection", "audit_event_id": locked["event_id"]}]
 
@@ -58,7 +58,7 @@ def test_refresh_token_reuse_is_p2(post, system):  # noqa: F811
 def test_numbers_follow_the_korean_date(post, system):  # noqa: F811
     resp = post(security_event("2026-11-30T14:59:59.000Z"), security_event("2026-11-30T15:00:00.000Z"),
                 security_event("2026-11-30T16:00:00.000Z"), origin=MAEMUSAE)
-    assert resp.json()["opened"] == ["INC-20261130-01", "INC-20261201-01", "INC-20261201-02"]
+    assert resp.json()["opened"] == ["INC-20261130-001", "INC-20261201-001", "INC-20261201-002"]
 
 
 def test_another_service_cannot_claim_to_be_maemusae(post, system):  # noqa: F811
