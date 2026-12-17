@@ -1,6 +1,6 @@
 """통합 API 가 받은 보안 이벤트 원본. category 가 security, audit 인 것.
 
-같은 event_id 는 한 행이다. 보관 기간 정리는 아직 없다. 열은 incident 스키마의 inf_service_event 와 같다.
+같은 event_id 는 한 행이다. 보관 기간 정리는 아직 없다. 열은 infra_incident 스키마의 inf_service_event 와 같다.
 
 Revision ID: s0004
 Revises: s0003

@@ -2,7 +2,7 @@
 
 SERVICE 의 같은 표와 열 이름이 같다. 다른 점은 아래와 같다.
 - service 열을 더한다. 어느 서비스에서 난 사건인지.
-- users, mms_projects 는 다른 DB 라 project_id 를 빼고 사람 열은 incident 스키마의 inf_operator 를 가리킨다.
+- users, mms_projects 는 다른 DB 라 project_id 를 빼고 사람 열은 infra_incident 스키마의 inf_operator 를 가리킨다.
 - 자동 차단을 하지 않으므로 sec_action_request, sec_incident_resource 는 두지 않는다.
 - 같은 탐지 이벤트로는 사건이 하나만 생긴다(detection_event_id UNIQUE).
 
@@ -42,7 +42,7 @@ CREATE TABLE sec_incident_info (
   status                sec_incident_status_t NOT NULL DEFAULT 'detected',
   block_scope           text NOT NULL,
   response_level        text NOT NULL,
-  owner_id              int REFERENCES incident.inf_operator,
+  owner_id              int REFERENCES infra_incident.inf_operator,
   owner_name            text NOT NULL,
   shared_targets        text,
   detected_at           timestamptz NOT NULL,
@@ -54,7 +54,7 @@ CREATE TABLE sec_incident_info (
   recovered_at          timestamptz,
   closed_at             timestamptz,
   final_report_written  boolean NOT NULL DEFAULT false,
-  final_reviewed_by     int REFERENCES incident.inf_operator,
+  final_reviewed_by     int REFERENCES infra_incident.inf_operator,
   final_reviewed_at     timestamptz,
   final_review_result   sec_decision_t,
   detection_event_id    uuid NOT NULL UNIQUE,
@@ -78,7 +78,7 @@ CREATE TABLE sec_incident_summary (
   investigation_scope      text,
   one_line_summary         text,
   auto_fields              text[] NOT NULL DEFAULT '{}',
-  updated_by               int REFERENCES incident.inf_operator,
+  updated_by               int REFERENCES infra_incident.inf_operator,
   updated_at               timestamptz NOT NULL DEFAULT now()
 );
 
@@ -90,7 +90,7 @@ CREATE TABLE sec_incident_history (
   entry_type            sec_timeline_type_t NOT NULL,
   badge_label           text NOT NULL,
   title                 text NOT NULL,
-  actor_id              int REFERENCES incident.inf_operator,
+  actor_id              int REFERENCES infra_incident.inf_operator,
   actor_label           text NOT NULL,
   summary_text          text,
   report_seq            int,

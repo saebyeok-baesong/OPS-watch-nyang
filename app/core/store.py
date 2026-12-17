@@ -1,4 +1,4 @@
-"""장애 기록(incident 스키마)."""
+"""장애 기록(infra_incident 스키마)."""
 from datetime import datetime
 from uuid import UUID
 

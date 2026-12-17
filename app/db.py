@@ -1,4 +1,4 @@
-"""PostgreSQL 연결, 스키마, 계정 권한. DB 하나(watchnyang)에 스키마 셋(incident, security, langgraph)을 둔다.
+"""PostgreSQL 연결, 스키마, 계정 권한. DB 하나(watchnyang)에 스키마 셋(infra_incident, security, langgraph)을 둔다.
 
 실행: python -m app.db (모든 스키마를 최신으로, 계정 권한까지. 소유자 계정으로 접속한다)
 """
@@ -19,9 +19,9 @@ MIGRATIONS = Path(__file__).resolve().parents[1] / "migrations"
 # 앱 계정의 search_path 는 DB 에 정해져 있다(INFRA ops-db-roles.sql, 로컬 deploy/local/init.sql)
 # 스키마마다 쓰는 계정은 하나다. 값은 그 계정이 테이블마다 갖는 권한이다.
 # 기록 테이블(inf_incident_history, inf_action_click, llm_calls, security_runs)은 고치거나 지우지 못한다
-WRITER = {"incident": "ingest_app", "security": "ingest_app", "langgraph": "worker_app"}
+WRITER = {"infra_incident": "ingest_app", "security": "ingest_app", "langgraph": "worker_app"}
 TABLES = {
-    "incident": {
+    "infra_incident": {
         # 큐에 넣지 못한 새 장애만 지운다. 히스토리가 있는 장애는 외래 키가 막는다
         "inf_incident_info": "SELECT, INSERT, UPDATE, DELETE",
         "inf_incident_summary": "SELECT, INSERT, UPDATE",
@@ -58,7 +58,7 @@ TABLES = {
     },
 }
 # 읽기만 하는 계정
-READERS = {"incident": ("worker_app", "web_app"), "security": ("worker_app", "web_app"), "langgraph": ()}
+READERS = {"infra_incident": ("worker_app", "web_app"), "security": ("worker_app", "web_app"), "langgraph": ()}
 
 
 @cache
@@ -102,6 +102,9 @@ def checkpointer(conn: ConnectionPool | Connection):
 def migrate(s: "Settings", schema: str) -> None:
     """연결은 한 번에 하나만 쓴다. 소유자 계정의 상한이 2 다."""
     options = f"-c search_path={schema},public"
+    with connect(s) as conn:
+        if not conn.execute("SELECT 1 FROM pg_namespace WHERE nspname = %s", (schema,)).fetchone():
+            raise RuntimeError(f"{schema} 스키마가 없다. 없으면 public 에 테이블이 생긴다. INFRA terraform/sql/ops-db-roles.sql 을 먼저 실행한다")
     if schema == "langgraph":
         with connect(s, options=options, autocommit=True, row_factory=dict_row) as conn:
             checkpointer(conn).setup()
