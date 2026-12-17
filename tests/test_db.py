@@ -21,16 +21,16 @@ def denied(role: str, query: str) -> None:
         run(role, query)
 
 
-RECORDS = ("inf_incident_history", "inf_action_click", "llm_calls", "security_runs")
+RECORDS = {"inf_incident_history": "history_id", "inf_action_click": "click_id", "llm_calls": "llm_call_id", "security_runs": "id"}
 
 
 def test_only_the_api_account_writes_and_records_are_append_only(database):
     run("ingest_app", "INSERT INTO llm_calls (subject, task, model) VALUES ('t', 'n', 'm')")
-    run("ingest_app", "UPDATE inf_incident_info SET status = status")
+    run("ingest_app", "UPDATE inf_incident_info SET analysis_status = analysis_status")
     run("ingest_app", "DELETE FROM inf_document WHERE false")
     run("ingest_app", "UPDATE security_reports SET status = status")
-    for table in RECORDS:
-        denied("ingest_app", f"UPDATE {table} SET id = id")
+    for table, pk in RECORDS.items():
+        denied("ingest_app", f"UPDATE {table} SET {pk} = {pk}")
         denied("ingest_app", f"DELETE FROM {table}")
     denied("ingest_app", "TRUNCATE inf_incident_info")
     denied("ingest_app", "SELECT 1 FROM langgraph.checkpoints")

@@ -87,10 +87,11 @@ def apply_change(pool: ConnectionPool, change: DocumentChange) -> None:
     doc = change.model_dump(exclude={"delete", "add"})
     with pool.connection() as conn, conn.transaction(), conn.cursor() as cur:
         cur.execute("DELETE FROM inf_document WHERE doc_id = %s AND chunk_hash = ANY(%s)", (change.doc_id, change.delete))
-        cur.execute("""UPDATE inf_document SET service = %(service)s, category = %(category)s, doc_type = %(doc_type)s,
+        cur.execute("""UPDATE inf_document SET doc_service = %(service)s, doc_category = %(category)s, doc_type = %(doc_type)s,
                          updated_at = %(updated_at)s WHERE doc_id = %(doc_id)s""", doc)
         cur.executemany(
-            """INSERT INTO inf_document (doc_id, chunk_hash, content, service, category, doc_type, updated_at, embed_model, embedding)
+            """INSERT INTO inf_document (doc_id, chunk_hash, content, doc_service, doc_category, doc_type, updated_at, embed_model,
+                                       embedding)
                VALUES (%(doc_id)s, %(hash)s, %(content)s, %(service)s, %(category)s, %(doc_type)s, %(updated_at)s, %(embed_model)s,
                        %(vector)s::vector)
                ON CONFLICT (doc_id, chunk_hash) DO NOTHING""",
@@ -114,7 +115,8 @@ class IncrementalIngestor:
                 meta = doc.metadata()
                 chunk_map = {_sha(c): c for c in chunk_text(doc.text)}  # 같은 문서 안 중복 청크 제거
                 rows = conn.execute(
-                    "SELECT chunk_hash, service, category, doc_type, updated_at, embed_model FROM inf_document WHERE doc_id = %s",
+                    """SELECT chunk_hash, doc_service AS service, doc_category AS category, doc_type, updated_at, embed_model
+                       FROM inf_document WHERE doc_id = %s""",
                     (doc.doc_id,),
                 ).fetchall()
                 current = {r["chunk_hash"] for r in rows if r["embed_model"] == model}

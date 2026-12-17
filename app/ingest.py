@@ -175,10 +175,10 @@ class EventStore:
                            RETURNING event_id::text""").format(sql.Identifier(table)), (Jsonb(part),))}
             if rows:
                 cur.executemany(
-                    """INSERT INTO inf_incident_history (incident_id, event_id, occurred_at, filter_group, entry_type, badge_label, title,
+                    """INSERT INTO inf_incident_history (incident_id, event_id, occurred_at, filter_group, entry_type, badge_label, entry_title,
                                                         actor_label, model, llm_call_id, summary_text, detail_body)
                        SELECT incident_id, %(event_id)s, %(occurred_at)s, %(filter_group)s, %(entry_type)s, %(badge_label)s, %(title)s,
-                              %(actor_label)s, %(model)s, (SELECT id FROM llm_calls WHERE id = %(llm_call_id)s::numeric),
+                              %(actor_label)s, %(model)s, (SELECT llm_call_id FROM llm_calls WHERE llm_call_id = %(llm_call_id)s::numeric),
                               CASE WHEN %(with_alert_message)s THEN left(message, 200) END, %(detail_body)s
                        FROM inf_incident_info WHERE display_id = %(display_id)s
                        ON CONFLICT (event_id) DO NOTHING""",
