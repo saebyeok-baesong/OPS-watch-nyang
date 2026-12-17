@@ -11,10 +11,10 @@ import time
 from redis import Redis
 
 from app.config import get_settings
-from app.db import connect
+from app.db import TABLES, connect
 
 # 권한은 모든 스키마를 올린 뒤 한 트랜잭션으로 준다(app.db.migrate_all). 앱 계정이 읽을 수 있으면 끝난 것이다
-SCHEMA_READY = "SELECT 1 FROM incident.alembic_version, security.alembic_version"
+SCHEMA_READY = "SELECT 1 FROM " + ", ".join(f"{schema}.alembic_version" for schema, tables in TABLES.items() if "alembic_version" in tables)
 
 
 def ready(schema: bool, redis: bool) -> str | None:

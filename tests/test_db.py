@@ -6,7 +6,7 @@ import pytest
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.errors import InsufficientPrivilege
 
-from app import db
+from app import db, wait
 from tests.conftest import DATABASE, settings
 
 
@@ -114,3 +114,8 @@ def test_a_missing_schema_stops_the_migration_before_it_writes_to_public(databas
         db.migrate(settings(), "nope")
     with db.connect(settings()) as conn:
         assert conn.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public'").fetchall() == []
+
+
+def test_pods_wait_until_every_schema_is_migrated(database, monkeypatch):
+    monkeypatch.setattr(wait, "get_settings", settings)
+    assert wait.ready(schema=True, redis=False) is None
