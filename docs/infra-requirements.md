@@ -42,11 +42,11 @@ RDS ops 의 DB `watchnyang` 하나에 스키마 셋을 둡니다. DB, 스키마,
 
 | 스키마 | 내용 |
 | --- | --- |
-| `incident` | 장애, 조치, 런북 벡터, 장애 보고서, LLM 호출, 받은 인프라 이벤트(`inf_service_event`), 담당자(`inf_operator`) |
-| `security` | 보안 사건, 받은 보안 이벤트(`sec_event`), 스캔 결과, 일일 보고, 가져온 S3 키. 보안 사건의 사람 열은 `incident.inf_operator`를 가리킨다 |
+| `infra_incident` | 장애, 조치, 런북 벡터, 장애 보고서, LLM 호출, 받은 인프라 이벤트(`inf_service_event`), 담당자(`inf_operator`) |
+| `security` | 보안 사건, 받은 보안 이벤트(`sec_event`), 스캔 결과, 일일 보고, 가져온 S3 키. 보안 사건의 사람 열은 `infra_incident.inf_operator`를 가리킨다 |
 | `langgraph` | 분석 이어하기용 체크포인트 |
 
-| 워크로드 | DB 계정 | `incident`, `security` | `langgraph` | `DB_POOL_MAX` |
+| 워크로드 | DB 계정 | `infra_incident`, `security` | `langgraph` | `DB_POOL_MAX` |
 | --- | --- | --- | --- | --- |
 | api | `ingest_app` | 읽기, 쓰기. 기록 테이블은 넣기만 한다 | 없음 | 8 |
 | worker | `worker_app` | 읽기 | 읽기, 쓰기 | 4 |
@@ -62,8 +62,8 @@ RDS ops 의 DB `watchnyang` 하나에 스키마 셋을 둡니다. DB, 스키마,
 
 클러스터를 매일 내리면 Redis 데이터도 함께 사라집니다. 받아들인 결정이고, 뜻은 다음과 같습니다.
 
-- 코어 타임이 끝나면 큐가 비워집니다. 클러스터를 내릴 때 아직 분석하지 않은 장애는 다음 날로 넘어가지 않습니다. 그 장애는 incident 스키마에 `queued` 또는 `running`으로 남고 메시지는 올라가지 않습니다. 다시 처리하려면 Alertmanager가 다시 보내야 합니다.
-- 실패 메시지 보관 스트림(`incidents:dlq`)도 사라집니다. 실패 사유는 incident 스키마의 장애 상태(`failed`, `error`)에 남습니다.
+- 코어 타임이 끝나면 큐가 비워집니다. 클러스터를 내릴 때 아직 분석하지 않은 장애는 다음 날로 넘어가지 않습니다. 그 장애는 infra_incident 스키마에 `queued` 또는 `running`으로 남고 메시지는 올라가지 않습니다. 다시 처리하려면 Alertmanager가 다시 보내야 합니다.
+- 실패 메시지 보관 스트림(`incidents:dlq`)도 사라집니다. 실패 사유는 infra_incident 스키마의 장애 상태(`failed`, `error`)에 남습니다.
 - 중복 제거 키(10분), LLM 응답 캐시, 임베딩 캐시, 검색 캐시가 비워집니다. 다음 날 첫 장애는 캐시 없이 돌아 LLM 비용이 조금 더 듭니다.
 - 장애 기록, 조치(롤백) 기록, LangGraph 체크포인트, 보안 결과는 RDS에 있어 남습니다.
 

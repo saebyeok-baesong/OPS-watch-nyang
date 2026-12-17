@@ -29,7 +29,7 @@ flowchart LR
     CI[GitHub Actions<br/>Trivy, gitleaks] -->|PutObject| S3[(S3 security-scans)]
     S3 -->|ListBucket, GetObject| W
     KB[kube-bench Job] -->|POST| HOOK
-    HOOK --> SDB[(RDS ops<br/>incident, security)]
+    HOOK --> SDB[(RDS ops<br/>infra_incident, security)]
     W -->|분석 결과, 비용, 스캔 결과, 보안 보고 저장| HOOK
     BOT -->|승인 기록 저장| HOOK
     W -->|보안 보고| DS[Discord 보안 채널]
@@ -68,7 +68,7 @@ flowchart LR
 | `app/discord/` | Discord REST 클라이언트와 메시지 빌더 |
 | `app/security/` | 도구별 파서(Trivy, gitleaks, kube-bench), S3 스캔 결과 가져오기(`scans.py`), security 스키마 저장, 일일 보고 |
 | `app/core/` | 에러 지문, Redis Streams 큐, 장애 저장소 |
-| `app/db.py`, `migrations/incident/`, `migrations/security/` | DB `watchnyang` 의 연결, 스키마별 Alembic 마이그레이션, 계정별 테이블 권한 |
+| `app/db.py`, `migrations/infra_incident/`, `migrations/security/` | DB `watchnyang` 의 연결, 스키마별 Alembic 마이그레이션, 계정별 테이블 권한 |
 | `knowledge/` | 런북 원문. 워커가 시작할 때 바뀐 청크만 임베딩한다 |
 | `tests/fixtures/alertmanager-webhook.json` | SPEC `fixtures/`의 사본. 바꿀 때는 SPEC부터 바꾼다 |
 
@@ -115,7 +115,7 @@ flowchart LR
 | `WORKER_TOKEN`, `APPROVALS_TOKEN` | api와 각 프로그램 | worker와 승인 봇이 통합 API 에 보낼 때 쓰는 값. 서로의 이름으로 보낼 수 없게 나눴다 |
 | `MAEMUSAE_TOKEN` | api | 매무새 api 가 이벤트와 1분 요약을 보낼 때 쓰는 값. 매무새 쪽 `OPS_INGEST_TOKEN` 과 같다. 이 토큰의 이벤트는 `service` 가 `maemusae-api` 여야 한다 |
 | `REDIS_URL` | api, worker | 큐와 캐시 |
-| `DATABASE_URL` | api, worker, migrate | RDS ops 의 DB `watchnyang`. 스키마 `incident`(장애, 보안 사건, 받은 이벤트 원본, 런북 벡터, LLM 호출, 조치), `security`(스캔 결과, 일일 보고, 가져온 S3 키), `langgraph`(체크포인트) |
+| `DATABASE_URL` | api, worker, migrate | RDS ops 의 DB `watchnyang`. 스키마 `infra_incident`(장애, 받은 인프라 이벤트 원본, 런북 벡터, LLM 호출, 조치), `security`(보안 사건, 받은 보안 이벤트 원본, 스캔 결과, 일일 보고, 가져온 S3 키), `langgraph`(체크포인트) |
 | `OPS_API_URL` | worker, approvals | 저장을 보낼 통합 API 주소 |
 | `DB_IAM_AUTH`, `DB_POOL_MAX` | api, worker, migrate | `true`면 비밀번호 대신 IAM 토큰으로 접속한다. 프로세스 하나의 최대 연결 수(기본 4) |
 | `OPENAI_API_KEY` | worker | LLM 호출 |
@@ -136,7 +136,7 @@ flowchart LR
 
 ## 지키는 것
 
-- `incident`, `security` 스키마에 쓰는 것은 api 뿐입니다. worker 는 읽기만 하는 계정으로 접속하고, 승인 봇은 DB 에 접속하지 않습니다.
+- `infra_incident`, `security` 스키마에 쓰는 것은 api 뿐입니다. worker 는 읽기만 하는 계정으로 접속하고, 승인 봇은 DB 에 접속하지 않습니다.
 - api 가 멈추면 worker 는 저장할 수 있을 때까지 기다립니다. 저장하지 못한 채 다음 AI 호출을 하지 않습니다. 승인 봇은 승인을 저장하지 못하면 merge 하지 않고 다시 눌러 달라고 답합니다.
 - 장애 히스토리 이벤트는 저장에 실패해도 하던 일을 멈추지 않습니다. 같은 줄이 로그로 Loki 에 있고, worker 가 1분마다 최근 30분을 읽어 빠진 것을 다시 보냅니다.
 - 같은 장애는 한 번만 분석합니다. 지문 중복 제거(Redis, 10분)와 열린 알림 확인(같은 Alertmanager fingerprint가 해소 전이면 새 장애를 만들지 않음)이 함께 막습니다.
