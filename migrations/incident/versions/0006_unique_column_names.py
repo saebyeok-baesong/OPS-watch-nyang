@@ -3,13 +3,13 @@
 뜻이 다른데 이름이 같던 컬럼에 엔티티 접두사를 붙이고, PK id 는 그 PK 를 가리키는 FK 와 같은 이름으로 바꾼다.
 뜻이 같은 이름(FK, created_at, updated_at, 같은 값의 사본)은 그대로 둔다.
 
-Revision ID: 0007
-Revises: 0006
+Revision ID: 0006
+Revises: 0005
 """
 from alembic import op
 
-revision = "0007"
-down_revision = "0006"
+revision = "0006"
+down_revision = "0005"
 
 RENAMES = (
     ("inf_incident_info", "status", "analysis_status"),
