@@ -3,7 +3,7 @@ import logging
 import time
 
 import psycopg
-from prometheus_client import CollectorRegistry, Counter, generate_latest
+from prometheus_client import CollectorRegistry, Counter, Gauge, generate_latest
 from prometheus_client.core import GaugeMetricFamily
 from psycopg_pool import ConnectionPool
 from redis import Redis
@@ -86,6 +86,9 @@ class Metrics:
                                      registry=self.registry)
         self.http_server_errors = Counter("service_http_server_errors", "서비스가 1분 요약으로 알린 5xx 응답 수", ["service"],
                                           registry=self.registry)
+        self.http_summary_received = Gauge("service_http_summary_received_timestamp_seconds",
+                                           "서비스의 1분 요약을 마지막으로 받은 시각. 요청이 0건이어도 오른다", ["service"],
+                                           registry=self.registry)
         self.rejected = Counter("ingest_rejected", "형식이 틀려 저장하지 않은 이벤트 수", ["service", "reason"], registry=self.registry)
         self.events = Counter("ingest_events", "검사를 지나 처음 저장한 이벤트 수", ["service", "category", "event_name"],
                               registry=self.registry)
