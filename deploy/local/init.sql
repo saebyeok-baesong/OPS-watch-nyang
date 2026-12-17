@@ -8,11 +8,18 @@ BEGIN
       EXECUTE format('CREATE ROLE %I LOGIN PASSWORD ''ops''', r);
     END IF;
   END LOOP;
-  EXECUTE format('ALTER DATABASE %I SET search_path = incident, security, langgraph, public', current_database());
+  EXECUTE format('ALTER DATABASE %I SET search_path = infra_incident, security, langgraph, public', current_database());
 END $$;
 
-CREATE SCHEMA IF NOT EXISTS incident;
+DO $$
+BEGIN
+  IF EXISTS (SELECT FROM pg_namespace WHERE nspname = 'incident')
+     AND NOT EXISTS (SELECT FROM pg_namespace WHERE nspname = 'infra_incident') THEN
+    ALTER SCHEMA incident RENAME TO infra_incident;
+  END IF;
+END $$;
+CREATE SCHEMA IF NOT EXISTS infra_incident;
 CREATE SCHEMA IF NOT EXISTS security;
 CREATE SCHEMA IF NOT EXISTS langgraph;
-GRANT USAGE ON SCHEMA incident, security TO ingest_app, worker_app, web_app;
+GRANT USAGE ON SCHEMA infra_incident, security TO ingest_app, worker_app, web_app;
 GRANT USAGE ON SCHEMA langgraph TO worker_app;

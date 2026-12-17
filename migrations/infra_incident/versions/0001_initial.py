@@ -1,4 +1,4 @@
-"""incident 스키마 첫 스키마. 장애, 런북 벡터, LLM 호출, 승인 후 조치.
+"""infra_incident 스키마 첫 스키마. 장애, 런북 벡터, LLM 호출, 승인 후 조치.
 
 Revision ID: 0001
 Revises:

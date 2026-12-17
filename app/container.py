@@ -1,6 +1,6 @@
 """의존성 조립. 프로그램마다 하나씩이다. 테스트는 속성을 바꿔 끼운다.
 
-ApiContainer        통합 API. incident, security 스키마에 쓰는 것은 이것뿐이다
+ApiContainer        통합 API. infra_incident, security 스키마에 쓰는 것은 이것뿐이다
 WorkerContainer     분석과 보고. DB 는 읽기만 하고(체크포인트 제외) 저장은 통합 API 로 보낸다
 ApprovalsContainer  Discord 승인 봇. DB 에 접속하지 않는다
 """

@@ -19,7 +19,7 @@ from redis import Redis
 from app.rag.chunker import chunk_text
 from app.rag.embedder import CachedEmbedder
 
-# migrations/incident/versions/0001_initial.py의 documents.embedding(0002에서 inf_document로 이름 변경) vector(384)
+# migrations/infra_incident/versions/0001_initial.py의 documents.embedding(0002에서 inf_document로 이름 변경) vector(384)
 EMBEDDING_DIM = 384
 
 
