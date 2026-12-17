@@ -32,11 +32,7 @@ TABLES = {
         "inf_incident_history": "SELECT, INSERT",
         "inf_action_click": "SELECT, INSERT",
         "llm_calls": "SELECT, INSERT",
-        "sec_incident_info": "SELECT, INSERT, UPDATE",
-        "sec_incident_summary": "SELECT, INSERT, UPDATE",
-        "sec_incident_history": "SELECT, INSERT",
         # 받은 이벤트 원본
-        "sec_event": "SELECT, INSERT",
         "inf_service_event": "SELECT, INSERT",
         # 런북을 고치면 옛 조각을 지운다
         "inf_document": "SELECT, INSERT, UPDATE, DELETE",
@@ -47,6 +43,11 @@ TABLES = {
         "security_findings": "SELECT, INSERT, UPDATE",
         "security_reports": "SELECT, INSERT, UPDATE",
         "security_scan_objects": "SELECT, INSERT, UPDATE",
+        "sec_incident_info": "SELECT, INSERT, UPDATE",
+        "sec_incident_summary": "SELECT, INSERT, UPDATE",
+        "sec_incident_history": "SELECT, INSERT",
+        # 받은 이벤트 원본
+        "sec_event": "SELECT, INSERT",
         "alembic_version": "SELECT",
     },
     "langgraph": {
