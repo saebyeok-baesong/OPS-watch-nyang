@@ -26,7 +26,7 @@ def test_three_digit_numbers_continue_after_old_two_digit_ones_on_the_same_day(s
     with system.db.connection() as conn:
         day = conn.execute("SELECT to_char(now() AT TIME ZONE 'Asia/Seoul', 'YYYYMMDD') AS d").fetchone()["d"]
         conn.execute("INSERT INTO inf_incident_info (incident_id, display_id, fingerprint, alertname, alert_fingerprint, app,"
-                     " namespace, severity, message, occurred_at, incident, status)"
+                     " namespace, severity, message, alert_started_at, incident, analysis_status)"
                      " VALUES ('old', %s, 'fp', 'A', 'af', 'api', 'maemusae', 'critical', 'm', now(), '{}', 'queued')",
                      (f"INF-{day}-07",))
     system.api.store.create("new", "fp", incident())
@@ -35,6 +35,6 @@ def test_three_digit_numbers_continue_after_old_two_digit_ones_on_the_same_day(s
 
 def test_click_on_an_unknown_incident_is_recorded(system):
     with system.db.connection() as conn:
-        conn.execute("INSERT INTO inf_action_click (incident_id, action, discord_user_id, clicked_at, result)"
+        conn.execute("INSERT INTO inf_action_click (incident_id, button_action, discord_user_id, clicked_at, click_result)"
                      " VALUES ('missing', 'rollback_approve', '1', now(), 'unknown')")
         assert conn.execute("SELECT count(*) AS n FROM inf_action_click").fetchone()["n"] == 1

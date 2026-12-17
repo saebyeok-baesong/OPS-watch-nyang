@@ -1,13 +1,18 @@
 """api `/metrics`. 장애 결과와 LLM 비용 같은 이력은 PostgreSQL에서 직접 읽는다."""
+import logging
 import time
 
+import psycopg
 from prometheus_client import CollectorRegistry, Counter, generate_latest
 from prometheus_client.core import GaugeMetricFamily
+from psycopg_pool import ConnectionPool
 from redis import Redis
 from redis.exceptions import RedisError
 
 from app.core.queue import IncidentQueue
 from app.loki_sweep import SWEPT_KEY
+
+log = logging.getLogger(__name__)
 
 QUEUE_GAUGES = {
     "waiting": "접수됐지만 워커가 아직 가져가지 않은 장애 수",
@@ -52,14 +57,41 @@ class SweepCollector:
                                     value=max(0, time.time() - float(swept)))
 
 
+class SecIncidentCollector:
+    """닫히지 않은 보안 사건 수는 수집할 때 DB 에서 센다. 재시작해도 맞다. DB 에 닿지 않으면 이 지표만 빠진다."""
+
+    def __init__(self, pool: ConnectionPool):
+        self.pool = pool
+
+    def collect(self):
+        try:
+            with self.pool.connection(timeout=2) as conn:
+                rows = conn.execute("""SELECT service, severity::text, count(*) AS n FROM sec_incident_info
+                                       WHERE status <> 'closed' GROUP BY 1, 2""").fetchall()
+        except psycopg.Error as e:
+            log.warning("security_incidents_open: %s", e)
+            return
+        open_ = GaugeMetricFamily("security_incidents_open", "닫히지 않은 보안 사건 수", labels=["service", "severity"])
+        for r in rows:
+            open_.add_metric([r["service"], r["severity"]], r["n"])
+        yield open_
+
+
 class Metrics:
-    def __init__(self, queue: IncidentQueue, redis: Redis):
+    def __init__(self, queue: IncidentQueue, redis: Redis, db: ConnectionPool):
         self.registry = CollectorRegistry()
         self.received = Counter("ops_incidents_received", "장애 접수 수", ["deduplicated"],
                                 registry=self.registry)
+        self.http_requests = Counter("service_http_requests", "서비스가 1분 요약으로 알린 HTTP 요청 수", ["service"],
+                                     registry=self.registry)
+        self.http_server_errors = Counter("service_http_server_errors", "서비스가 1분 요약으로 알린 5xx 응답 수", ["service"],
+                                          registry=self.registry)
         self.rejected = Counter("ingest_rejected", "형식이 틀려 저장하지 않은 이벤트 수", ["service", "reason"], registry=self.registry)
+        self.events = Counter("ingest_events", "검사를 지나 처음 저장한 이벤트 수", ["service", "category", "event_name"],
+                              registry=self.registry)
         self.registry.register(QueueCollector(queue))
         self.registry.register(SweepCollector(redis))
+        self.registry.register(SecIncidentCollector(db))
 
     def render(self) -> bytes:
         return generate_latest(self.registry)

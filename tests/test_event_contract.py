@@ -36,7 +36,7 @@ def test_incident_events_carry_their_values_in_the_common_shape(evidence, webhoo
     assert ev["inf.evidence.collected"]["infra"]["evidence"] == {"has_stacktrace": True}
     assert ev["inf.ai.runbook_retrieved"]["infra"]["ai"]["doc_count"] == len(final["context_docs"])
     with c.db.connection() as conn:
-        usd = conn.execute("SELECT usd FROM llm_calls WHERE id = %s", (rc["infra"]["ai"]["llm_call_id"],)).fetchone()["usd"]
+        usd = conn.execute("SELECT usd FROM llm_calls WHERE llm_call_id = %s", (rc["infra"]["ai"]["llm_call_id"],)).fetchone()["usd"]
     assert rc["infra"]["ai"]["usd_micros"] == round(usd * 1_000_000) > 0
     assert closed["infra"]["reason_code"] == final["outcome"] == "analyzed"
     assert closed["infra"]["ai"]["spent_usd_micros"] == round(final["cost"]["usd"] * 1_000_000)

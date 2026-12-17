@@ -32,10 +32,10 @@ class SearchFilter:
     def to_sql(self) -> tuple[str, dict]:
         where, params = ["true"], {}
         if self.service:
-            where.append("service = ANY(%(services)s)")
+            where.append("doc_service = ANY(%(services)s)")
             params["services"] = [self.service, "common"] if self.include_common else [self.service]
         if self.categories:
-            where.append("category = ANY(%(categories)s)")
+            where.append("doc_category = ANY(%(categories)s)")
             params["categories"] = self.categories
         if self.doc_types:
             where.append("doc_type = ANY(%(doc_types)s)")
@@ -77,19 +77,19 @@ class Retriever:
         where, params = flt.to_sql()
         params |= {"v": to_pgvector(self.embedder.embed([query])[0]), "q": query, "n": CANDIDATES, "k": top_k, "rrf": RRF_K}
         keyword = f"""
-            SELECT id, row_number() OVER (ORDER BY word_similarity(%(q)s, content) DESC) AS r
+            SELECT chunk_id, row_number() OVER (ORDER BY word_similarity(%(q)s, content) DESC) AS r
             FROM inf_document WHERE {where} AND word_similarity(%(q)s, content) > 0
-            ORDER BY word_similarity(%(q)s, content) DESC LIMIT %(n)s""" if self.keyword else "SELECT NULL::bigint AS id, NULL::bigint AS r WHERE false"
+            ORDER BY word_similarity(%(q)s, content) DESC LIMIT %(n)s""" if self.keyword else "SELECT NULL::bigint AS chunk_id, NULL::bigint AS r WHERE false"
         sql = f"""
             WITH vec AS (
-              SELECT id, row_number() OVER (ORDER BY embedding <=> %(v)s::vector) AS r
+              SELECT chunk_id, row_number() OVER (ORDER BY embedding <=> %(v)s::vector) AS r
               FROM inf_document WHERE {where} ORDER BY embedding <=> %(v)s::vector LIMIT %(n)s
             ), kw AS ({keyword})
-            SELECT d.doc_id, d.content, d.service, d.category, d.doc_type,
+            SELECT d.doc_id, d.content, d.doc_service AS service, d.doc_category AS category, d.doc_type,
                    coalesce(1.0 / (%(rrf)s + vec.r), 0) + coalesce(1.0 / (%(rrf)s + kw.r), 0) AS score
-            FROM inf_document d LEFT JOIN vec ON vec.id = d.id LEFT JOIN kw ON kw.id = d.id
-            WHERE vec.id IS NOT NULL OR kw.id IS NOT NULL
-            ORDER BY score DESC, d.id LIMIT %(k)s"""
+            FROM inf_document d LEFT JOIN vec ON vec.chunk_id = d.chunk_id LEFT JOIN kw ON kw.chunk_id = d.chunk_id
+            WHERE vec.chunk_id IS NOT NULL OR kw.chunk_id IS NOT NULL
+            ORDER BY score DESC, d.chunk_id LIMIT %(k)s"""
         with self.db.connection() as conn:
             rows = conn.execute(sql, params).fetchall()
         self.stats["searches"] += 1

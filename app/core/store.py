@@ -1,4 +1,4 @@
-"""장애 기록(incident 스키마)."""
+"""장애 기록(infra_incident 스키마)."""
 from datetime import datetime
 from uuid import UUID
 
@@ -32,7 +32,8 @@ class IncidentReader:
     def get(self, incident_id: str) -> IncidentRecord | None:
         with self.pool.connection() as conn:
             row = conn.execute(
-                """SELECT incident_id, display_id, status, fingerprint, incident, result, card_channel_id, card_message_id, alert_resolved_at
+                """SELECT incident_id, display_id, analysis_status AS status, fingerprint, incident, analysis_result AS result,
+                          card_channel_id, card_message_id, alert_resolved_at
                    FROM inf_incident_info WHERE incident_id = %s""",
                 (incident_id,),
             ).fetchone()
@@ -48,10 +49,10 @@ class IncidentReader:
         """LLM 입력(app.llm.prompts.build_inf_incident_llm_input)의 장애 기록 값."""
         with self.pool.connection() as conn:
             return conn.execute(
-                """SELECT i.display_id, i.status,
+                """SELECT i.display_id, i.analysis_status AS status,
                           (SELECT count(*) FROM inf_incident_info p
                            WHERE p.fingerprint = i.fingerprint AND p.incident_id <> i.incident_id
-                             AND p.occurred_at >= i.occurred_at - interval '24 hours' AND p.occurred_at < i.occurred_at
+                             AND p.alert_started_at >= i.alert_started_at - interval '24 hours' AND p.alert_started_at < i.alert_started_at
                           )::int AS prev_24h_incidents
                    FROM inf_incident_info i WHERE i.incident_id = %s""",
                 (incident_id,),
@@ -60,7 +61,9 @@ class IncidentReader:
     def actions(self, incident_id: str) -> list[dict]:
         with self.pool.connection() as conn:
             return conn.execute(
-                "SELECT action, target, approver, status, detail, approved_at, finished_at FROM inf_action WHERE incident_id = %s",
+                """SELECT action_type AS action, target, approver, action_status AS status, action_detail AS detail,
+                          action_approved_at AS approved_at, action_finished_at AS finished_at
+                   FROM inf_action WHERE incident_id = %s""",
                 (incident_id,),
             ).fetchall()
 
@@ -80,7 +83,7 @@ class IncidentStore(IncidentReader):
             ).fetchone()
             conn.execute(
                 """INSERT INTO inf_incident_info (incident_id, display_id, fingerprint, alertname, alert_fingerprint, app,
-                                                  namespace, severity, message, occurred_at, incident, status)
+                                                  namespace, severity, message, alert_started_at, incident, analysis_status)
                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'queued')""",
                 (incident_id, f"INF-{row['day']}-{row['n']:03d}", fp, inc.alertname, inc.alert_fingerprint, inc.app,
                  inc.namespace, inc.severity, inc.message, inc.occurred_at, Jsonb(inc.model_dump(mode="json"))),
@@ -119,10 +122,10 @@ class IncidentStore(IncidentReader):
         cls = result.get("classification") or {}
         with self.pool.connection() as conn:
             return conn.execute(
-                """UPDATE inf_incident_info SET status = %s, updated_at = now(), report = coalesce(%s, report),
-                     category = coalesce(%s, category), needs_code_fix = coalesce(%s, needs_code_fix),
-                     result = result || %s,
-                     finished_at = CASE WHEN %s THEN now() ELSE finished_at END
+                """UPDATE inf_incident_info SET analysis_status = %s, updated_at = now(), report = coalesce(%s, report),
+                     ai_category = coalesce(%s, ai_category), needs_code_fix = coalesce(%s, needs_code_fix),
+                     analysis_result = analysis_result || %s,
+                     analysis_finished_at = CASE WHEN %s THEN now() ELSE analysis_finished_at END
                    WHERE incident_id = %s""",
                 (status, report, cls.get("category"), cls.get("needs_code_fix"), Jsonb(result), status in TERMINAL,
                  incident_id),
@@ -138,18 +141,19 @@ class IncidentStore(IncidentReader):
         같은 attempt_id 로 다시 물으면 처음과 같은 답을 준다."""
         with self.pool.connection() as conn:
             conn.execute(
-                """INSERT INTO inf_action (incident_id, action, target, approver, status, attempt_id)
+                """INSERT INTO inf_action (incident_id, action_type, target, approver, action_status, attempt_id)
                    VALUES (%s, %s, %s, %s, 'running', %s)
-                   ON CONFLICT (incident_id, action) DO NOTHING""",
+                   ON CONFLICT (incident_id, action_type) DO NOTHING""",
                 (incident_id, action, target, approver, attempt_id),
             )
-            row = conn.execute("SELECT attempt_id FROM inf_action WHERE incident_id = %s AND action = %s",
+            row = conn.execute("SELECT attempt_id FROM inf_action WHERE incident_id = %s AND action_type = %s",
                                (incident_id, action)).fetchone()
         return row["attempt_id"] == attempt_id
 
     def finish_action(self, incident_id: str, action: str, status: str, detail: str) -> bool:
         with self.pool.connection() as conn:
             return conn.execute(
-                "UPDATE inf_action SET status = %s, detail = %s, finished_at = now() WHERE incident_id = %s AND action = %s",
+                """UPDATE inf_action SET action_status = %s, action_detail = %s, action_finished_at = now()
+                   WHERE incident_id = %s AND action_type = %s""",
                 (status, detail, incident_id, action),
             ).rowcount == 1

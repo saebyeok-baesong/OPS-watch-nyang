@@ -108,10 +108,10 @@ AUTO_APPROVE=1 demo/scenarios/db-down.sh
 
 | 항목 | 데모 | 운영 |
 | --- | --- | --- |
-| Loki 규칙 창 | 1m | 5m |
+| 예외, 5xx 규칙 창 | 1m(Loki) | 5m(Prometheus) |
 | `MaemusaeHighErrorRate` `for` | 20s | 2m |
 | `MaemusaeApiNotReady` `for` | 10s | 15s(제안, docs/alerting.md) |
-| Loki ruler 평가 주기 | 10s | 1m |
+| Loki ruler 평가 주기 | 10s | 운영은 Loki 규칙을 쓰지 않는다 |
 | Prometheus 수집, 평가 주기 | 5s | 30s |
 | Alertmanager `group_wait`, `group_interval` | 15s, 10s | 30s, 5m |
 | OPS 지문 중복 제거 | 60s | 600s |
@@ -127,6 +127,7 @@ AUTO_APPROVE=1 demo/scenarios/db-down.sh
 | `deployer` (docker CLI) | Argo CD sync | `main`을 보고 이미지를 맞춘다. 롤링 업데이트가 아니라 컨테이너를 바꾸므로 1-3초 끊긴다 |
 | 이미지 digest = 로컬 이미지 ID | ECR digest | containerd 이미지 저장소(Docker Desktop 기본)에서는 둘이 같다 |
 | Alloy가 docker 소켓으로 컨테이너 로그 수집, 라벨 `namespace`, `container`, `app`, `pod`를 붙임 | Pod 로그 수집 | Loki 규칙과 OPS의 Loki 조회는 운영과 같은 라벨을 쓴다 |
+| Loki 규칙으로 예외와 5xx 비율을 센다 | 매무새 api 가 통합 API 로 보낸 이벤트와 1분 요약을 ops-api 지표로 센 Prometheus 규칙 | 알림 이름과 라벨이 같다. 데모 api 이미지는 통합 API 를 부르지 않아 Loki 규칙을 남겼다 |
 | blackbox로 `/health/ready` 탐침 | readinessProbe + kube-state-metrics, 또는 같은 blackbox | 알림 이름 `MaemusaeApiNotReady` |
 | 가짜 LLM(`fake:light`, `fake:heavy`) | OpenAI | 알림 문구의 단서로 정해진 답을 낸다. 분류와 런북 검색 흐름은 같다 |
 | Discord 메시지를 worker 로그로 | Discord 장애 채널 | 메시지 본문(JSON)이 같다 |

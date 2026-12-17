@@ -1,6 +1,6 @@
 """의존성 조립. 프로그램마다 하나씩이다. 테스트는 속성을 바꿔 끼운다.
 
-ApiContainer        통합 API. incident, security 스키마에 쓰는 것은 이것뿐이다
+ApiContainer        통합 API. infra_incident, security 스키마에 쓰는 것은 이것뿐이다
 WorkerContainer     분석과 보고. DB 는 읽기만 하고(체크포인트 제외) 저장은 통합 API 로 보낸다
 ApprovalsContainer  Discord 승인 봇. DB 에 접속하지 않는다
 """
@@ -18,7 +18,7 @@ from app.db import checkpointer, make_pool
 from app.discord.client import DiscordClient
 from app.events import EventLog
 from app.infra import make_redis
-from app.ingest import EventStore, check, history_row
+from app.ingest import EventStore, check
 from app.llm.cost import CostTracker
 from app.llm.router import LLMRouter, default_model_factory
 from app.loki_sweep import LokiSweep
@@ -85,7 +85,7 @@ class ApiContainer(Container):
 
     @cached_property
     def metrics(self) -> Metrics:
-        return Metrics(self.queue, self.redis)
+        return Metrics(self.queue, self.redis, self.db)
 
     @cached_property
     def store(self) -> IncidentStore:
@@ -107,11 +107,16 @@ class ApiContainer(Container):
         """검사를 지난 이벤트 중 보안 규칙에 맞는 것의 새 사건 번호."""
         return [i for e in events if (rule := detect(e)) and (i := self.sec_incidents.open(Detection(rule, e)))]
 
+    def ingest(self, events: list[dict]) -> tuple[int, list[str]]:
+        """검사를 지난 이벤트를 저장하고 처음 받은 것만 센다. (히스토리에 새로 넣은 행 수, 새 보안 사건 번호)"""
+        saved = self.event_store.save(events)
+        for e in saved.new:
+            self.metrics.events.labels(service=e["service"], category=e["category"], event_name=e["event_name"]).inc()
+        return saved.history, self.open_security_incidents(events)
+
     def save_event(self, event: dict) -> None:
         check(event, self.service)
-        if row := history_row(event):
-            self.event_store.save([row])
-        self.open_security_incidents([event])
+        self.ingest([event])
 
 
 class WorkerContainer(Container):
