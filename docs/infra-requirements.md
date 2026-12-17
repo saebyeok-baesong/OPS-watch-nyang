@@ -42,8 +42,8 @@ RDS ops 의 DB `watchnyang` 하나에 스키마 셋을 둡니다. DB, 스키마,
 
 | 스키마 | 내용 |
 | --- | --- |
-| `incident` | 장애, 조치, 런북 벡터, 장애 보고서, LLM 호출 |
-| `security` | 스캔 결과, 일일 보고, 가져온 S3 키 |
+| `incident` | 장애, 조치, 런북 벡터, 장애 보고서, LLM 호출, 받은 인프라 이벤트(`inf_service_event`), 담당자(`inf_operator`) |
+| `security` | 보안 사건, 받은 보안 이벤트(`sec_event`), 스캔 결과, 일일 보고, 가져온 S3 키. 보안 사건의 사람 열은 `incident.inf_operator`를 가리킨다 |
 | `langgraph` | 분석 이어하기용 체크포인트 |
 
 | 워크로드 | DB 계정 | `incident`, `security` | `langgraph` | `DB_POOL_MAX` |
