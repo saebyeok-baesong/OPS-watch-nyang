@@ -15,8 +15,8 @@ from tests.test_rollback import with_proposal
 
 def history(c, incident_id: str) -> list[dict]:
     with c.db.connection() as conn:
-        return conn.execute("""SELECT entry_type, filter_group, title, actor_label, model, llm_call_id, detail_body
-                               FROM inf_incident_history WHERE incident_id = %s ORDER BY occurred_at, id""",
+        return conn.execute("""SELECT entry_type, filter_group, entry_title, actor_label, model, llm_call_id, detail_body
+                               FROM inf_incident_history WHERE incident_id = %s ORDER BY occurred_at, history_id""",
                             (incident_id,)).fetchall()
 
 

@@ -14,9 +14,9 @@ curl -s localhost:18080/health/ready; echo
 
 say "2. 준비 상태 알림 -> OPS 분석 -> 장애 메시지를 기다립니다"
 ID=$(wait_for "준비 상태 장애" 240 sql "SELECT incident_id FROM inf_incident_info WHERE alertname = 'MaemusaeApiNotReady'
-       AND created_at > to_timestamp($T_STOP) AND finished_at IS NOT NULL ORDER BY created_at LIMIT 1")
-T_CARD=$(epoch_of finished_at "inf_incident_info WHERE incident_id = '$ID'")
-T_FIRE=$(epoch_of occurred_at "inf_incident_info WHERE incident_id = '$ID'")
+       AND created_at > to_timestamp($T_STOP) AND analysis_finished_at IS NOT NULL ORDER BY created_at LIMIT 1")
+T_CARD=$(epoch_of analysis_finished_at "inf_incident_info WHERE incident_id = '$ID'")
+T_FIRE=$(epoch_of alert_started_at "inf_incident_info WHERE incident_id = '$ID'")
 show_incident "$ID"
 say "   장애 메시지 원문 (Discord가 꺼져 있으면 worker 로그)"
 dc logs --no-log-prefix ops-worker | grep '\[discord disabled\]' | grep "$ID" | tail -1 | cut -c1-1500

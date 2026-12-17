@@ -50,8 +50,8 @@ def container_of(event: dict) -> dict:
 
 def history(c) -> list[dict]:
     with c.db.connection() as conn:
-        rows = conn.execute("SELECT * FROM inf_incident_history ORDER BY occurred_at, id").fetchall()
-    return [{k: v for k, v in r.items() if k not in ("id", "created_at")} for r in rows]
+        rows = conn.execute("SELECT * FROM inf_incident_history ORDER BY occurred_at, history_id").fetchall()
+    return [{k: v for k, v in r.items() if k not in ("history_id", "created_at")} for r in rows]
 
 
 def reasons(resp) -> list[tuple[int, str]]:
