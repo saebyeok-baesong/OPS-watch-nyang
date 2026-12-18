@@ -1,5 +1,6 @@
 """매무새가 통합 API 로 바로 보내는 이벤트. category 로 나눠 원본을 저장하고 처음 받은 것만 센다."""
 import copy
+import time
 import uuid
 
 import pytest
@@ -94,6 +95,14 @@ def test_a_summary_adds_to_the_counters(summary, system):
     assert metric(system, 'service_http_server_errors_total{service="maemusae-api"}') == "5.0"
     with system.db.connection() as conn:
         assert conn.execute("SELECT count(*) AS n FROM inf_service_event").fetchone()["n"] == 0
+
+
+def test_a_quiet_minute_still_marks_the_summary_as_received(summary, system):
+    received = 'service_http_summary_received_timestamp_seconds{service="maemusae-api"}'
+    assert metric(system, received) is None, "한 번도 받지 않았으면 지표가 없어 경보가 울리지 않는다"
+    before = time.time()
+    summary({**SUMMARY, "requests": 0, "server_errors": 0})
+    assert before <= float(metric(system, received)) <= time.time()
 
 
 @pytest.mark.parametrize("bad", [

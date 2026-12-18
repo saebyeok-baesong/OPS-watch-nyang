@@ -224,6 +224,7 @@ def create_app(container: ApiContainer | None = None) -> FastAPI:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "service: origin")
         c.metrics.http_requests.labels(service=body.service).inc(body.requests)
         c.metrics.http_server_errors.labels(service=body.service).inc(body.server_errors)
+        c.metrics.http_summary_received.labels(service=body.service).set_to_current_time()
         log.info("http summary received: service=%s window_end=%s requests=%d server_errors=%d",
                  body.service, body.window_end.isoformat(), body.requests, body.server_errors)
         return {"accepted": True}
