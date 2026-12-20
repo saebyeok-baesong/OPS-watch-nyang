@@ -1,4 +1,4 @@
-"""통합 API. Alertmanager 알림(3단계 접수), 보안 스캔 결과, 공통 형식 이벤트를 받는다.
+"""통합 API. Alertmanager 알림(3단계 접수), 보안 스캔 결과, 공통 형식 이벤트, 서비스의 1분 HTTP 요약을 받는다.
 
 알림은 근거(스택트레이스, Pod 로그와 이벤트, 직전 배포)를 붙여 큐에 넣고 바로 202를 돌려준다.
 보안 결과는 비밀값을 버리고 security 스키마에 쌓는다. 요약은 워커가 하루에 한 번 한다.
@@ -23,7 +23,7 @@ from app.core.fingerprint import fingerprint
 from app.deploys import ImagesFileError, deploy_from_history
 from app.events import Event
 from app.incident import AnalyzeJob, Deploy, Evidence, Incident, ResolvedJob
-from app.ingest import ORIGIN_SERVICE, EventBatch, InvalidEvent, check, history_row
+from app.ingest import CALLER_SERVICE, ORIGIN_SERVICE, EventBatch, HttpSummary, InvalidEvent, check
 from app.security.findings import SecurityReportIn, Source, parse
 from app.sources.loki import LokiError
 
@@ -194,12 +194,13 @@ def create_app(container: ApiContainer | None = None) -> FastAPI:
         return {"accepted": accepted, "deduplicated": deduplicated, "already_open": already_open, "resolved": resolved}
 
     @app.post("/api/v1/events")
-    def ingest_events(batch: EventBatch, sender: Caller = Depends(allow("worker", "approvals")), c: ApiContainer = Depends(get_container)) -> dict:
+    def ingest_events(batch: EventBatch, sender: Caller = Depends(allow("worker", "approvals", "maemusae")),
+                      c: ApiContainer = Depends(get_container)) -> dict:
         """하나라도 틀리면 아무것도 저장하지 않고 틀린 항목 번호를 돌려준다.
-        origin 을 붙여 다른 프로그램의 이벤트를 대신 보낼 수 있는 것은 Loki 를 읽는 worker 뿐이다."""
-        rows, checked, rejected = [], [], []
+        origin 을 붙여 와치냥의 다른 프로그램 이벤트를 대신 보낼 수 있는 것은 Loki 를 읽는 worker 뿐이다. 매무새는 직접 보낸다."""
+        checked, rejected = [], []
         for index, item in enumerate(batch.events):
-            service = f"watchnyang-ops-{sender}"
+            service = CALLER_SERVICE[sender]
             if item.origin:
                 service = ORIGIN_SERVICE.get((item.origin.namespace, item.origin.container)) if sender == "worker" else None
             try:
@@ -209,12 +210,24 @@ def create_app(container: ApiContainer | None = None) -> FastAPI:
                 c.metrics.rejected.labels(service=service or "unknown", reason=str(e)).inc()
                 continue
             checked.append(item.event)
-            if row := history_row(item.event):
-                rows.append(row)
         if rejected:
+            log.warning("events rejected: sender=%s received=%d rejected=%s", sender, len(batch.events), rejected)
             raise HTTPException(status.HTTP_400_BAD_REQUEST, {"rejected": rejected})
-        stored = c.event_store.save(rows)
-        return {"stored": stored, "received": len(batch.events), "opened": c.open_security_incidents(checked)}
+        stored, opened = c.ingest(checked)
+        log.info("events received: sender=%s received=%d stored=%d opened=%s names=%s", sender, len(batch.events), stored,
+                 opened, sorted({e.get("event_name") for e in checked if isinstance(e, dict)}))
+        return {"stored": stored, "received": len(batch.events), "opened": opened}
+
+    @app.post("/api/v1/ingest/http-summary", status_code=status.HTTP_202_ACCEPTED)
+    def http_summary(body: HttpSummary, sender: Caller = Depends(allow("maemusae")), c: ApiContainer = Depends(get_container)) -> dict:
+        if body.service != CALLER_SERVICE[sender]:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "service: origin")
+        c.metrics.http_requests.labels(service=body.service).inc(body.requests)
+        c.metrics.http_server_errors.labels(service=body.service).inc(body.server_errors)
+        c.metrics.http_summary_received.labels(service=body.service).set_to_current_time()
+        log.info("http summary received: service=%s window_end=%s requests=%d server_errors=%d",
+                 body.service, body.window_end.isoformat(), body.requests, body.server_errors)
+        return {"accepted": True}
 
     @app.post("/api/v1/security/{source}", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(allow("security_report"))])
     def security_report(source: Source, body: SecurityReportIn, c: ApiContainer = Depends(get_container)) -> dict:

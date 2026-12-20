@@ -6,7 +6,7 @@ import pytest
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.errors import InsufficientPrivilege
 
-from app import db
+from app import db, wait
 from tests.conftest import DATABASE, settings
 
 
@@ -21,16 +21,16 @@ def denied(role: str, query: str) -> None:
         run(role, query)
 
 
-RECORDS = ("inf_incident_history", "inf_action_click", "llm_calls", "security_runs")
+RECORDS = {"inf_incident_history": "history_id", "inf_action_click": "click_id", "llm_calls": "llm_call_id", "security_runs": "id"}
 
 
 def test_only_the_api_account_writes_and_records_are_append_only(database):
     run("ingest_app", "INSERT INTO llm_calls (subject, task, model) VALUES ('t', 'n', 'm')")
-    run("ingest_app", "UPDATE inf_incident_info SET status = status")
+    run("ingest_app", "UPDATE inf_incident_info SET analysis_status = analysis_status")
     run("ingest_app", "DELETE FROM inf_document WHERE false")
     run("ingest_app", "UPDATE security_reports SET status = status")
-    for table in RECORDS:
-        denied("ingest_app", f"UPDATE {table} SET id = id")
+    for table, pk in RECORDS.items():
+        denied("ingest_app", f"UPDATE {table} SET {pk} = {pk}")
         denied("ingest_app", f"DELETE FROM {table}")
     denied("ingest_app", "TRUNCATE inf_incident_info")
     denied("ingest_app", "SELECT 1 FROM langgraph.checkpoints")
@@ -38,7 +38,7 @@ def test_only_the_api_account_writes_and_records_are_append_only(database):
 
 @pytest.mark.parametrize("role", ["worker_app", "web_app"])
 def test_other_accounts_only_read(database, role):
-    for schema in ("incident", "security"):
+    for schema in ("infra_incident", "security"):
         for table in db.TABLES[schema]:
             run(role, f"SELECT count(*) FROM {schema}.{table}")
             denied(role, f"INSERT INTO {schema}.{table} DEFAULT VALUES")
@@ -55,7 +55,7 @@ def test_migrating_again_changes_nothing(database):
     def snapshot():
         with db.connect(settings()) as conn:
             return (conn.execute("""SELECT relnamespace::regnamespace::text, relname, relacl::text FROM pg_class
-                                    WHERE relnamespace::regnamespace::text IN ('incident', 'security', 'langgraph') ORDER BY 1, 2""").fetchall(),
+                                    WHERE relnamespace::regnamespace::text IN ('infra_incident', 'security', 'langgraph') ORDER BY 1, 2""").fetchall(),
                     conn.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public'").fetchall())
     before = snapshot()
     db.migrate_all(settings())
@@ -63,7 +63,7 @@ def test_migrating_again_changes_nothing(database):
 
 
 def test_a_table_missing_from_the_grant_list_fails_the_migration(database, monkeypatch):
-    monkeypatch.delitem(db.TABLES["incident"], "llm_calls")
+    monkeypatch.delitem(db.TABLES["infra_incident"], "llm_calls")
     with pytest.raises(RuntimeError, match="llm_calls"):
         db.grant_all(settings())
 
@@ -107,3 +107,15 @@ def test_iam_auth_uses_a_fresh_token_for_every_connection(monkeypatch):
     db.connect(s)
     assert [k["password"] for k in seen] == ["token-0-ingest_app@ops.example:5432", "token-1-ingest_app@ops.example:5432"]
     assert all(k["sslmode"] == "require" for k in seen), "토큰을 암호화하지 않은 연결로 보내지 않는다"
+
+
+def test_a_missing_schema_stops_the_migration_before_it_writes_to_public(database):
+    with pytest.raises(RuntimeError, match="nope 스키마가 없다"):
+        db.migrate(settings(), "nope")
+    with db.connect(settings()) as conn:
+        assert conn.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public'").fetchall() == []
+
+
+def test_pods_wait_until_every_schema_is_migrated(database, monkeypatch):
+    monkeypatch.setattr(wait, "get_settings", settings)
+    assert wait.ready(schema=True, redis=False) is None

@@ -88,7 +88,7 @@ def test_lookup_failures_still_accept(system, webhook, github):
     assert exc.evidence.exception_lines is None, "0건이 아니라 세지 못한 것이다"
     with system.db.connection() as conn:
         codes = conn.execute("""SELECT detail_body #>> '{error,code}' AS code FROM inf_incident_history
-                                WHERE title = '근거 조회 실패'""").fetchall()
+                                WHERE entry_title = '근거 조회 실패'""").fetchall()
     assert sorted(r["code"] for r in codes) == ["INFRA_HISTORY_HTTP"] * 2 + ["LOKI_QUERY_FAILED"] * 2
 
 

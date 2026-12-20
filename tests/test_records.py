@@ -149,7 +149,7 @@ def test_worker_and_approvals_cannot_do_each_others_work(system):
 
 def test_worker_account_cannot_write_and_approvals_has_no_database(system):
     with pytest.raises(psycopg.errors.InsufficientPrivilege), system.worker.db.connection() as conn:
-        conn.execute("UPDATE inf_incident_info SET status = 'x'")
+        conn.execute("UPDATE inf_incident_info SET analysis_status = 'x'")
     with pytest.raises(RuntimeError):
         _ = system.approvals.db
 

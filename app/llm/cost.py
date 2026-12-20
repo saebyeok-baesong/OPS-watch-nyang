@@ -65,8 +65,8 @@ class CostTracker:
     def calls(self, subject: str) -> list[dict]:
         with self.pool.connection() as conn:
             return conn.execute(
-                """SELECT id, task, model, tokens_in, tokens_out, usd, cache_hit, created_at
-                   FROM llm_calls WHERE subject = %s ORDER BY id""",
+                """SELECT llm_call_id AS id, task, model, tokens_in, tokens_out, usd, cache_hit, created_at
+                   FROM llm_calls WHERE subject = %s ORDER BY llm_call_id""",
                 (subject,),
             ).fetchall()
 
