@@ -4,10 +4,11 @@
 보안 결과는 비밀값을 버리고 security 스키마에 쌓는다. 요약은 워커가 하루에 한 번 한다.
 실행: uvicorn app.main:app
 """
-import gzip
 import logging
+import threading
 import uuid
 import zlib
+from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
 
 import httpx
@@ -124,8 +125,19 @@ def accept(c: ApiContainer, inc: Incident) -> tuple[str, bool]:
     return existing, True
 
 
+@asynccontextmanager
+async def forwarding(app: FastAPI):
+    """넘길 곳이 있으면 OTLP 원본을 넘기는 스레드를 띄운다."""
+    c: ApiContainer = app.state.container
+    stop = threading.Event()
+    if c.forwards("metrics") or c.forwards("logs"):
+        threading.Thread(target=c.forwarder.run, args=(stop,), name="telemetry-forward", daemon=True).start()
+    yield
+    stop.set()
+
+
 def create_app(container: ApiContainer | None = None) -> FastAPI:
-    app = FastAPI(title="OPS-watch-nyang", version="0.1.0")
+    app = FastAPI(title="OPS-watch-nyang", version="0.1.0", lifespan=forwarding)
     app.state.container = container or ApiContainer()
 
     app.include_router(records.worker)
@@ -266,7 +278,7 @@ def create_app(container: ApiContainer | None = None) -> FastAPI:
             raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "content-encoding: gzip")
         service = CALLER_SERVICE[sender]
         try:
-            received = receive(signal, raw, service)
+            received = receive(signal, raw, service, c.forwards(signal))
         except InvalidRequest as e:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
         await run_in_threadpool(c.telemetry.save, signal, received)

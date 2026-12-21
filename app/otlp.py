@@ -55,21 +55,21 @@ def _redact_attrs(kvs: Iterable[KeyValue]) -> None:
         _redact_value(kv.value)
 
 
-def _value(v: AnyValue) -> Any:
+def as_python(v: AnyValue) -> Any:
     kind = v.WhichOneof("value")
     if kind is None:
         return None
     if kind == "array_value":
-        return [_value(x) for x in v.array_value.values]
+        return [as_python(x) for x in v.array_value.values]
     if kind == "kvlist_value":
-        return _attrs(v.kvlist_value.values)
+        return as_dict(v.kvlist_value.values)
     if kind == "bytes_value":
         return v.bytes_value.hex()
     return getattr(v, kind)
 
 
-def _attrs(kvs: Iterable[KeyValue]) -> dict:
-    return {kv.key: _value(kv.value) for kv in kvs}
+def as_dict(kvs: Iterable[KeyValue]) -> dict:
+    return {kv.key: as_python(kv.value) for kv in kvs}
 
 
 def _time(nanos: int) -> datetime:
@@ -93,8 +93,8 @@ def _logs(group: ResourceLogs, base: dict) -> Iterator[Row]:
             _redact_attrs(r.attributes)
             severity = r.severity_text or SeverityNumber.Name(r.severity_number).removeprefix("SEVERITY_NUMBER_")
             yield Row("log", _time(r.time_unix_nano or r.observed_time_unix_nano),
-                      {**base, "scope": scope.scope.name, "severity": severity, "body": _value(r.body),
-                       "attrs": _attrs(r.attributes), **_ids(r.trace_id, r.span_id)})
+                      {**base, "scope": scope.scope.name, "severity": severity, "body": as_python(r.body),
+                       "attrs": as_dict(r.attributes), **_ids(r.trace_id, r.span_id)})
 
 
 def _spans(group: ResourceSpans, base: dict) -> Iterator[Row]:
@@ -110,8 +110,8 @@ def _spans(group: ResourceSpans, base: dict) -> Iterator[Row]:
                 "end": _time(s.end_time_unix_nano).isoformat(),
                 "duration_ms": round((s.end_time_unix_nano - s.start_time_unix_nano) / 1e6, 3),
                 "status": Status.StatusCode.Name(s.status.code).removeprefix("STATUS_CODE_").lower(),
-                "status_message": s.status.message or None, "attrs": _attrs(s.attributes),
-                "events": [{"name": e.name, "time": _time(e.time_unix_nano).isoformat(), "attrs": _attrs(e.attributes)}
+                "status_message": s.status.message or None, "attrs": as_dict(s.attributes),
+                "events": [{"name": e.name, "time": _time(e.time_unix_nano).isoformat(), "attrs": as_dict(e.attributes)}
                            for e in s.events],
                 **_ids(s.trace_id, s.span_id), "parent_span_id": s.parent_span_id.hex() or None})
 
@@ -125,7 +125,7 @@ def _metrics(group: ResourceMetrics, base: dict) -> Iterator[Row]:
             for p in getattr(m, kind).data_points:
                 _redact_attrs(p.attributes)
                 point = {**base, "scope": scope.scope.name, "name": m.name, "unit": m.unit, "kind": kind,
-                         "start": _time(p.start_time_unix_nano).isoformat(), "attrs": _attrs(p.attributes)}
+                         "start": _time(p.start_time_unix_nano).isoformat(), "attrs": as_dict(p.attributes)}
                 if kind in ("gauge", "sum"):
                     point["value"] = p.as_double if p.WhichOneof("value") == "as_double" else p.as_int
                 else:
@@ -155,16 +155,15 @@ class Signal(NamedTuple):
     rows: Callable[[Any, dict], Iterator[Row]]
     count: Callable[[Any], int]
     rejected: str  # partial_success 에서 버린 건수를 적는 칸
-    forward: bool  # Alloy 로 넘긴다. 트레이스는 Tempo 를 두기 전까지 DB 에만 둔다
 
 
 SIGNALS: dict[SignalName, Signal] = {
     "logs": Signal(ExportLogsServiceRequest, ExportLogsServiceResponse, "resource_logs", _logs, _count_logs,
-                   "rejected_log_records", True),
+                   "rejected_log_records"),
     "traces": Signal(ExportTraceServiceRequest, ExportTraceServiceResponse, "resource_spans", _spans, _count_spans,
-                     "rejected_spans", False),
+                     "rejected_spans"),
     "metrics": Signal(ExportMetricsServiceRequest, ExportMetricsServiceResponse, "resource_metrics", _metrics, _count_points,
-                      "rejected_data_points", True),
+                      "rejected_data_points"),
 }
 
 
@@ -184,11 +183,12 @@ def _problem(resource: dict, service: str) -> str | None:
 
 class Received(NamedTuple):
     rows: list[Row]
-    payload: bytes | None  # Alloy 로 넘길 원본. 맞는 묶음만, 가린 뒤
+    payload: bytes | None  # 넘길 원본. 맞는 묶음만, 가린 뒤
     rejected: Counter  # 사유 -> 버린 건수
 
 
-def receive(name: SignalName, body: bytes, service: str) -> Received:
+def receive(name: SignalName, body: bytes, service: str, forward: bool) -> Received:
+    """forward 면 넘길 원본도 만든다."""
     signal = SIGNALS[name]
     request = signal.request()
     try:
@@ -199,7 +199,7 @@ def receive(name: SignalName, body: bytes, service: str) -> Received:
     rows: list[Row] = []
     rejected: Counter = Counter()
     for group in getattr(request, signal.groups):
-        resource = _attrs(group.resource.attributes)
+        resource = as_dict(group.resource.attributes)
         if problem := _problem(resource, service):
             rejected[problem] += signal.count(group)
             continue
@@ -207,7 +207,7 @@ def receive(name: SignalName, body: bytes, service: str) -> Received:
                 "container": resource["k8s.container.name"]}
         rows.extend(signal.rows(group, base))
         getattr(kept, signal.groups).append(group)
-    payload = kept.SerializeToString() if signal.forward and rows else None
+    payload = kept.SerializeToString() if forward and rows else None
     return Received(rows, payload, rejected)
 
 

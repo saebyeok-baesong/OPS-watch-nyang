@@ -24,6 +24,7 @@ from app.llm.router import LLMRouter, default_model_factory
 from app.loki_sweep import LokiSweep
 from app.metrics import Metrics
 from app.otlp import TelemetryStore
+from app.otlp_forward import Forwarder
 from app.rag.embedder import CachedEmbedder, build_embedder
 from app.rag.ingest import IncrementalIngestor
 from app.rag.retriever import Retriever
@@ -103,6 +104,16 @@ class ApiContainer(Container):
     @cached_property
     def telemetry(self) -> TelemetryStore:
         return TelemetryStore(self.db)
+
+    def forwards(self, signal: str) -> bool:
+        """받은 신호를 Prometheus, Loki 로 넘기는지. 트레이스는 Tempo 를 두기 전까지 DB 에만 둔다."""
+        s = self.settings
+        return {"metrics": bool(s.prometheus_url), "logs": bool(s.loki_url) and s.otlp_logs_to_loki}.get(signal, False)
+
+    @cached_property
+    def forwarder(self) -> Forwarder:
+        s = self.settings
+        return Forwarder(self.db, httpx.Client(timeout=5), s.prometheus_url, s.loki_url, self.metrics)
 
     @cached_property
     def sec_incidents(self) -> SecIncidentStore:

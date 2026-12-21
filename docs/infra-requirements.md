@@ -18,6 +18,9 @@ OPS 이미지 하나를 INFRA `gitops/`에서 세 Deployment와 마이그레이�
 - worker는 저장하지 못한 이벤트를 Loki에서 다시 읽습니다. worker에도 `LOKI_URL`을 줍니다. Loki 라벨 `namespace="watchnyang"`과 `container`가 `api`, `worker`, `approvals`여야 합니다. 마지막으로 끝까지 읽은 뒤 지난 시간이 api의 지표 `loki_sweep_age_seconds`입니다. 300을 넘거나 지표가 없으면 알리고, `ingest_rejected_total`이 늘어도 알리는 규칙이 필요합니다.
 - api의 Service는 ClusterIP입니다. Alertmanager가 있는 monitoring namespace, kube-bench Job, worker, approvals, 매무새 api Pod에서만 들어오게 NetworkPolicy로 막습니다. 매무새 api 는 `http://ops-api.watchnyang.svc.cluster.local:8000`으로 이벤트(`POST /api/v1/events`)와 1분 요약(`POST /api/v1/ingest/http-summary`)을 보냅니다. OTLP 로그, 트레이스, 지표는 `/otlp/v1/{logs,traces,metrics}`로 같은 토큰을 씁니다(SPEC `contracts/service-otlp.md`).
 - `inf_telemetry` 는 받은 날(UTC)로 나눕니다. 소유자 계정(migrate Job 과 같은 접속)으로 `python -m app.db partitions` 를 하루 한 번 돌리는 CronJob 이 있어야 합니다. 3일 앞 파티션을 만들고 30일 지난 파티션을 지웁니다. 빠지면 3일 뒤부터 OTLP 저장이 503 으로 실패합니다.
+- api 는 OTLP 지표를 `PROMETHEUS_URL` 의 `/api/v1/otlp/v1/metrics` 로 넘깁니다. Prometheus 에 OTLP 수신기(`enableOTLPReceiver`)를 켜고 리소스 속성 `namespace`, `container`, `pod` 를 라벨로 올려야(`otlp.promoteResourceAttributes`) 합니다. 비우면 넘기지 않습니다.
+- OTLP 로그는 `OTLP_LOGS_TO_LOKI=true` 일 때만 `LOKI_URL` 의 push API 로 넘깁니다. 매무새 stdout 수집을 끄기 전에는 같은 줄이 두 번 들어가므로 false 로 둡니다. false 여도 DB 에는 남습니다.
+- 넘기기 실패는 지표 `ingest_telemetry_forwarded_total{outcome="retry"|"dropped"|"rejected"}` 로 셉니다. dropped, rejected 가 늘면 알리는 규칙이 필요합니다.
 - approvals를 두 개 띄우면 두 봇 세션이 같은 클릭을 받을 수 있습니다. merge는 DB 제약 때문에 한 번이지만 답이 두 번 달립니다. 그래서 한 개입니다.
 - 런북은 이미지 안 `knowledge/`에 있고 worker가 시작할 때 바뀐 청크만 임베딩합니다. 따로 Job이 필요 없습니다.
 - ECR 저장소는 `ops` 하나입니다. 위 네 워크로드가 모두 같은 이미지를 명령만 바꿔 씁니다.
