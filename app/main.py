@@ -257,7 +257,8 @@ def create_app(container: ApiContainer | None = None) -> FastAPI:
         record = c.store.get(incident_id)
         if record is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "incident not found")
-        return {**record.model_dump(mode="json"), "actions": c.store.actions(incident_id)}
+        return {**record.model_dump(mode="json"), "actions": c.store.actions(incident_id),
+                "history": c.store.history(incident_id)}
 
     return app
 
