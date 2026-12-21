@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     # 이벤트와 기록을 보내는 프로그램마다 다르다
     worker_token: str = "change-me-worker"
     approvals_token: str = "change-me-approvals"
+    # 풀스택이 Postman 으로 장애를 조회할 때만 쓴다. 비어 있으면 이 토큰으로는 아무것도 부르지 못한다
+    fullstack_token: str = ""
     # 매무새 api 가 이벤트와 1분 요약을 보낼 때 쓴다. 매무새 쪽 이름은 OPS_INGEST_TOKEN
     maemusae_token: str = "change-me-maemusae"
     # worker 와 승인 봇이 저장을 보내는 주소
