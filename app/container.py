@@ -17,6 +17,7 @@ from app.core.store import IncidentStore
 from app.db import checkpointer, make_pool
 from app.discord.client import DiscordClient
 from app.events import EventLog
+from app.incident_metrics import MetricsSaver
 from app.infra import make_redis
 from app.ingest import EventStore, check
 from app.llm.cost import CostTracker
@@ -32,6 +33,7 @@ from app.security.incidents import Detection, SecIncidentStore, detect
 from app.security.scans import ScanSync
 from app.security.store import SecurityStore
 from app.sources.loki import LokiClient
+from app.sources.prometheus import PrometheusClient
 
 
 class Container:
@@ -92,6 +94,10 @@ class ApiContainer(Container):
     @cached_property
     def store(self) -> IncidentStore:
         return IncidentStore(self.db)
+
+    @cached_property
+    def prometheus(self) -> PrometheusClient | None:
+        return PrometheusClient(self.settings.prometheus_url) if self.settings.prometheus_url else None
 
     @cached_property
     def security(self) -> SecurityStore:
@@ -196,6 +202,10 @@ class WorkerContainer(Container):
     @cached_property
     def sweep(self) -> LokiSweep | None:
         return LokiSweep(self.loki, self.api, self.redis) if self.loki else None
+
+    @cached_property
+    def metrics_saver(self) -> MetricsSaver:
+        return MetricsSaver(self.api)
 
     @cached_property
     def scans(self) -> ScanSync | None:

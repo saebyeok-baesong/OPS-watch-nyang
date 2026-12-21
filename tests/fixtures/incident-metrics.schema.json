@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "장애 통계 응답",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["incident_id", "status", "computed_at", "http"],
+  "properties": {
+    "incident_id": { "type": "string", "minLength": 1 },
+    "status": { "enum": ["in_progress", "final"] },
+    "computed_at": { "$ref": "#/$defs/time" },
+    "http": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["service", "incident", "before", "previous_day", "step_sec", "series"],
+          "properties": {
+            "service": { "type": "string", "minLength": 1 },
+            "incident": { "$ref": "#/$defs/window" },
+            "before": { "$ref": "#/$defs/window" },
+            "previous_day": { "$ref": "#/$defs/window" },
+            "step_sec": { "const": 300 },
+            "series": { "type": "array", "items": { "$ref": "#/$defs/window" } }
+          }
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "time": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$" },
+    "window": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start", "end", "requests", "server_errors", "error_rate"],
+      "properties": {
+        "start": { "$ref": "#/$defs/time" },
+        "end": { "$ref": "#/$defs/time" },
+        "requests": {},
+        "server_errors": {},
+        "error_rate": {}
+      },
+      "oneOf": [
+        {
+          "title": "데이터 없음",
+          "properties": { "requests": { "type": "null" }, "server_errors": { "type": "null" }, "error_rate": { "type": "null" } }
+        },
+        {
+          "title": "요청 0건",
+          "properties": { "requests": { "const": 0 }, "server_errors": { "const": 0 }, "error_rate": { "type": "null" } }
+        },
+        {
+          "title": "요청 있음",
+          "properties": {
+            "requests": { "type": "integer", "minimum": 1 },
+            "server_errors": { "type": "integer", "minimum": 0 },
+            "error_rate": { "type": "number", "minimum": 0, "maximum": 1 }
+          }
+        }
+      ]
+    }
+  }
+}

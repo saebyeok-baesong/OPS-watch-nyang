@@ -27,10 +27,12 @@ from app.core.fingerprint import fingerprint
 from app.deploys import ImagesFileError, deploy_from_history
 from app.events import Event
 from app.incident import AnalyzeJob, Deploy, Evidence, Incident, ResolvedJob
+from app.incident_metrics import IncidentMetrics, compute
 from app.otlp import InvalidRequest, SignalName, receive, response
 from app.ingest import CALLER_SERVICE, ORIGIN_SERVICE, EventBatch, HttpSummary, InvalidEvent, check
 from app.security.findings import SecurityReportIn, Source, parse
 from app.sources.loki import LokiError
+from app.sources.prometheus import PrometheusError
 
 log = logging.getLogger("api")
 
@@ -153,6 +155,11 @@ def create_app(container: ApiContainer | None = None) -> FastAPI:
     def database_unavailable(_request: Request, e: psycopg.OperationalError) -> JSONResponse:
         log.error("database: %s", e)
         return JSONResponse({"detail": "database unavailable"}, status.HTTP_503_SERVICE_UNAVAILABLE)
+
+    @app.exception_handler(PrometheusError)
+    def prometheus_unavailable(_request: Request, e: PrometheusError) -> JSONResponse:
+        log.error("prometheus: %s", e)
+        return JSONResponse({"detail": "prometheus unavailable"}, status.HTTP_503_SERVICE_UNAVAILABLE)
 
     @app.get("/livez")
     def livez() -> dict:
@@ -319,6 +326,16 @@ def create_app(container: ApiContainer | None = None) -> FastAPI:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "incident not found")
         return {**record.model_dump(mode="json"), "actions": c.store.actions(incident_id),
                 "history": c.store.history(incident_id)}
+
+    @app.get("/api/v1/incidents/{incident_id}/metrics", dependencies=[Depends(allow("fullstack"))])
+    def get_incident_metrics(incident_id: str, c: ApiContainer = Depends(get_container)) -> IncidentMetrics:
+        """5xx 통계. 저장한 결과가 있으면 그대로, 없으면 지금까지의 값을 계산해 준다."""
+        if saved := c.store.metrics(incident_id):
+            return IncidentMetrics.model_validate(saved)
+        record = c.store.get(incident_id)
+        if record is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "incident not found")
+        return compute(c.prometheus, record, datetime.now(timezone.utc), "in_progress")
 
     return app
 

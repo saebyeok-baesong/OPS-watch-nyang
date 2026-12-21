@@ -2,7 +2,7 @@
 
 worker 는 분석 결과를, 승인 봇은 조치를 남긴다. 서로의 것은 남기지 못한다.
 """
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import Literal
 from uuid import UUID
 
@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from app.auth import allow, get_container
 from app.container import ApiContainer
+from app.incident_metrics import save_finished
 from app.llm.cost import LlmCall, insert_call
 from app.rag.ingest import DocumentChange, apply_change
 from app.security.scans import record_scan
@@ -65,6 +66,11 @@ def set_status(incident_id: str, body: StatusIn, c: ApiContainer = Depends(get_c
 @worker.put("/incidents/{incident_id}/card")
 def set_card(incident_id: str, body: CardIn, c: ApiContainer = Depends(get_container)) -> dict:
     return found(c.store.set_card(incident_id, body.channel_id, body.message_id))
+
+
+@worker.post("/incidents/metrics/save-finished")
+def save_finished_metrics(c: ApiContainer = Depends(get_container)) -> dict:
+    return {"saved": save_finished(c.store, c.prometheus, datetime.now(timezone.utc))}
 
 
 @worker.post("/llm-calls")

@@ -228,6 +228,7 @@ def run_forever() -> None:
             if c.scans:
                 c.scans.tick(now)
             c.digest.tick(now)
+            c.metrics_saver.tick(now)
         except RedisConnectionError:
             # 처리 중이던 메시지는 pending으로 남아 다시 처리된다
             log.warning("redis(%s) 연결 실패, 3초 후 재시도", c.settings.redis_url)

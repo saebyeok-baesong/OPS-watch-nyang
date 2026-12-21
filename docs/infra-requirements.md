@@ -8,7 +8,7 @@ OPS 이미지 하나를 INFRA `gitops/`에서 세 Deployment와 마이그레이�
 
 | 이름 | 명령 | 개수 | 쿠버네티스 권한 | 바깥으로 나가는 연결 |
 | --- | --- | --- | --- | --- |
-| api | 이미지 기본 명령(`uvicorn app.main:app --host 0.0.0.0 --port 8000`) | 1개 이상 | 없음 | Loki, `api.github.com`, Redis, RDS ops |
+| api | 이미지 기본 명령(`uvicorn app.main:app --host 0.0.0.0 --port 8000`) | 1개 이상 | 없음 | Loki, Prometheus, `api.github.com`, Redis, RDS ops |
 | worker | `python -m app.worker` | 2개 권장 | 없음(`automountServiceAccountToken: false`) | api, Loki, `api.openai.com`, `discord.com`, `api.github.com`, S3, Redis, RDS ops(읽기, 체크포인트) |
 | approvals | `python -m app.approvals` | 1개, `strategy: Recreate` | 없음 | api, `gateway.discord.gg`(wss), `discord.com`, `api.github.com` |
 | migrate | `python -m app.db` | Argo CD PreSync Job | 없음 | RDS ops |
@@ -81,7 +81,7 @@ Secrets Manager `maemusae/ops`에 넣고 External Secrets로 옮깁니다.
 | `SECURITY_REPORT_TOKEN` | api. 같은 값을 kube-bench Job에도 넣는다. GitHub Actions에는 넣지 않는다 |
 | `WORKER_TOKEN` | api, worker |
 | `APPROVALS_TOKEN` | api, approvals |
-| `FULLSTACK_TOKEN` | api. 풀스택 웹이 읽기(장애 목록, 장애 한 건, 일일 보고)만 부른다. 다른 워크로드에는 넣지 않는다 |
+| `FULLSTACK_TOKEN` | api. 풀스택 웹이 읽기(장애 목록, 장애 한 건, 5xx 통계, 일일 보고)만 부른다. 다른 워크로드에는 넣지 않는다 |
 | `MAEMUSAE_TOKEN` | api. 값은 Secrets Manager `watchnyang/maemusae-ingest-token`. 같은 값을 매무새 api 의 `OPS_INGEST_TOKEN`에도 넣는다 |
 | `OPENAI_API_KEY` | worker. OpenAI 실제 키가 아니라 LiteLLM 가상 키(Secrets Manager `watchnyang/ops-llm-key`). `OPENAI_BASE_URL=http://litellm.watchnyang.svc:4000` 과 같이 준다 |
 | `ACTOR_HMAC_KEY` | approvals. 이벤트 로그에 승인한 사람을 Discord ID 대신 가명(`op_v1_` 뒤 64자, SPEC 공통 이벤트 형식의 가명 규칙)으로 남기는 키. 32자 이상 |
@@ -89,7 +89,7 @@ Secrets Manager `maemusae/ops`에 넣고 External Secrets로 옮깁니다.
 | `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY` | 롤백 App. approvals만 쓴다(롤백 PR 열기, merge) |
 | `CODE_APP_ID`, `CODE_APP_INSTALLATION_ID`, `CODE_APP_PRIVATE_KEY` | 코드 읽기 App. worker(SERVICE 소스 읽기) |
 
-비밀이 아닌 값(`DATABASE_URL`, `DB_IAM_AUTH`, `DB_POOL_MAX`, `REDIS_URL`, `OPS_API_URL`, `ENVIRONMENT`(`production`, `development`, `local`, `test` 중 하나. 다른 값이면 시작하지 않는다), `OPENAI_BASE_URL`, `LOKI_URL`, `DISCORD_*_CHANNEL_ID`, `DISCORD_APPROVER_ROLE_IDS`, `LIGHT_MODEL`, `HEAVY_MODEL`, `MODEL_PRICES`, `ROLLBACK_APPS`, `SECURITY_SCAN_BUCKET`)은 ConfigMap에 둡니다.
+비밀이 아닌 값(`DATABASE_URL`, `DB_IAM_AUTH`, `DB_POOL_MAX`, `REDIS_URL`, `OPS_API_URL`, `ENVIRONMENT`(`production`, `development`, `local`, `test` 중 하나. 다른 값이면 시작하지 않는다), `OPENAI_BASE_URL`, `LOKI_URL`, `PROMETHEUS_URL`(api), `DISCORD_*_CHANNEL_ID`, `DISCORD_APPROVER_ROLE_IDS`, `LIGHT_MODEL`, `HEAVY_MODEL`, `MODEL_PRICES`, `ROLLBACK_APPS`, `SECURITY_SCAN_BUCKET`)은 ConfigMap에 둡니다.
 
 ## GitHub App 세 개
 
