@@ -39,7 +39,7 @@ TABLES = {
         "inf_service_event": "SELECT, INSERT",
         # OTLP 로 받은 기록. 지우는 것은 소유자가 파티션째 한다
         "inf_telemetry": "SELECT, INSERT",
-        # Alloy 로 넘길 원본. 넘기면 지운다
+        # Prometheus, Loki 로 넘길 원본. 넘기면 지운다
         "inf_telemetry_batch": "SELECT, INSERT, UPDATE, DELETE",
         # 런북을 고치면 옛 조각을 지운다
         "inf_document": "SELECT, INSERT, UPDATE, DELETE",
