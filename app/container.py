@@ -23,6 +23,7 @@ from app.llm.cost import CostTracker
 from app.llm.router import LLMRouter, default_model_factory
 from app.loki_sweep import LokiSweep
 from app.metrics import Metrics
+from app.otlp import TelemetryStore
 from app.rag.embedder import CachedEmbedder, build_embedder
 from app.rag.ingest import IncrementalIngestor
 from app.rag.retriever import Retriever
@@ -98,6 +99,10 @@ class ApiContainer(Container):
     @cached_property
     def event_store(self) -> EventStore:
         return EventStore(self.db)
+
+    @cached_property
+    def telemetry(self) -> TelemetryStore:
+        return TelemetryStore(self.db)
 
     @cached_property
     def sec_incidents(self) -> SecIncidentStore:
