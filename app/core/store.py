@@ -43,6 +43,10 @@ class IncidentSummary(BaseModel):
     created_at: datetime
 
 
+RECORD_COLUMNS = """incident_id, display_id, analysis_status AS status, fingerprint, incident, analysis_result AS result, report,
+                          card_channel_id, card_message_id, alert_resolved_at"""
+
+
 class IncidentReader:
     def __init__(self, pool: ConnectionPool):
         self.pool = pool
@@ -50,9 +54,7 @@ class IncidentReader:
     def get(self, incident_id: str) -> IncidentRecord | None:
         with self.pool.connection() as conn:
             row = conn.execute(
-                """SELECT incident_id, display_id, analysis_status AS status, fingerprint, incident, analysis_result AS result, report,
-                          card_channel_id, card_message_id, alert_resolved_at
-                   FROM inf_incident_info WHERE incident_id = %s""",
+                f"SELECT {RECORD_COLUMNS} FROM inf_incident_info WHERE incident_id = %s",
                 (incident_id,),
             ).fetchone()
         return IncidentRecord.model_validate(row) if row else None
@@ -159,6 +161,28 @@ class IncidentStore(IncidentReader):
     def reopen_alert(self, incident_id: str) -> None:
         with self.pool.connection() as conn:
             conn.execute("UPDATE inf_incident_info SET alert_resolved_at = NULL WHERE incident_id = %s", (incident_id,))
+
+    def metrics(self, incident_id: str) -> dict | None:
+        """저장한 5xx 통계."""
+        with self.pool.connection() as conn:
+            row = conn.execute("SELECT incident_metrics FROM inf_incident_info WHERE incident_id = %s", (incident_id,)).fetchone()
+        return row["incident_metrics"] if row else None
+
+    def without_metrics(self, ended_before: datetime, started_before: datetime, limit: int) -> list[IncidentRecord]:
+        """통계를 저장하지 않은 장애 중 ended_before 전에 해소됐거나, 해소와 상관없이 started_before 전에 시작한 것. 오래된 것부터."""
+        with self.pool.connection() as conn:
+            rows = conn.execute(
+                f"""SELECT {RECORD_COLUMNS} FROM inf_incident_info
+                    WHERE incident_metrics IS NULL AND (alert_resolved_at <= %s OR alert_started_at <= %s)
+                    ORDER BY alert_started_at LIMIT %s""",
+                (ended_before, started_before, limit),
+            ).fetchall()
+        return [IncidentRecord.model_validate(r) for r in rows]
+
+    def save_metrics(self, incident_id: str, metrics: dict) -> None:
+        with self.pool.connection() as conn:
+            conn.execute("UPDATE inf_incident_info SET incident_metrics = %s WHERE incident_id = %s AND incident_metrics IS NULL",
+                         (Jsonb(metrics), incident_id))
 
     def set_status(self, incident_id: str, status: str, report: str | None, result: dict) -> bool:
         cls = result.get("classification") or {}

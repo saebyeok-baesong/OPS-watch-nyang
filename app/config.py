@@ -67,6 +67,8 @@ class Settings(BaseSettings):
 
     # 근거 수집. 비우면 그 근거 없이 접수한다
     loki_url: str = ""
+    # 장애의 5xx 통계. 비우면 그 조회는 503 이다
+    prometheus_url: str = ""
 
     # Discord. 메시지 게시와 승인 버튼을 봇 하나가 맡는다
     discord_bot_token: str = ""

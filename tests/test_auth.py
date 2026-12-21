@@ -17,6 +17,7 @@ def test_fullstack_token_only_reads_incidents(system, webhook):
         "events": client.post("/api/v1/events", json={"events": []}),
         "security": client.post("/api/v1/security/kube-bench", json={}),
         "status": client.put(f"/api/v1/incidents/{incident_id}/status", json={}),
+        "save metrics": client.post("/api/v1/incidents/metrics/save-finished"),
         "actions": client.post(f"/api/v1/incidents/{incident_id}/actions/rollback", json={}),
     }
     assert {name: r.status_code for name, r in refused.items()} == dict.fromkeys(refused, 401), "조회 말고는 아무것도 바꾸지 못한다"

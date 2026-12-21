@@ -127,6 +127,7 @@ def test_a_merge_is_reported_even_if_its_result_cannot_be_saved(system, github):
 WORKER_ONLY = [
     ("PUT", "/incidents/inc1/status", {"status": "analyzed", "result": {}}),
     ("PUT", "/incidents/inc1/card", {"channel_id": "C", "message_id": "M"}),
+    ("POST", "/incidents/metrics/save-finished", None),
     ("POST", "/llm-calls", {"subject": "inc1", "task": "classify", "model": "m"}),
     ("POST", "/documents", {"doc_id": "d", "service": "s", "category": "c", "doc_type": "t", "updated_at": "2026-12-13T00:00:00Z",
                             "embed_model": "e", "delete": [], "add": []}),
