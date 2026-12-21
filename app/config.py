@@ -68,6 +68,11 @@ class Settings(BaseSettings):
     # 근거 수집. 비우면 그 근거 없이 접수한다
     loki_url: str = ""
 
+    # OTLP 로 받은 것을 넘길 곳. 비우면 넘기지 않고 DB 에만 둔다
+    prometheus_url: str = ""
+    # 매무새 stdout 수집을 끄기 전에는 Loki 에 같은 줄이 두 번 들어가 끈다(SPEC service-otlp.md 옮기는 순서 4)
+    otlp_logs_to_loki: bool = False
+
     # Discord. 메시지 게시와 승인 버튼을 봇 하나가 맡는다
     discord_bot_token: str = ""
     discord_incident_channel_id: str = ""

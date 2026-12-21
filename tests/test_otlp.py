@@ -52,8 +52,12 @@ def logs(*groups: list[KeyValue]) -> ExportLogsServiceRequest:
     return req
 
 
+FORWARD = {"prometheus_url": "http://prometheus:9090", "loki_url": "http://loki:3100", "otlp_logs_to_loki": True}
+
+
 @pytest.fixture
 def client(system) -> TestClient:
+    system.api.settings = system.api.settings.model_copy(update=FORWARD)
     return TestClient(create_app(system.api), headers=MAEMUSAE_TOKEN)
 
 
@@ -169,3 +173,10 @@ def test_partitions_are_made_ahead_and_dropped_after_30_days(database):
     finally:
         db.maintain_partitions(settings(), today)
     assert {today + timedelta(days=n) for n in range(4)} <= days()
+
+
+def test_nothing_is_queued_when_there_is_nowhere_to_forward(system):
+    system.api.settings = system.api.settings.model_copy(update={**FORWARD, "otlp_logs_to_loki": False, "prometheus_url": ""})
+    client = TestClient(create_app(system.api), headers=MAEMUSAE_TOKEN)
+    assert client.post("/otlp/v1/logs", content=logs(resource()).SerializeToString(), headers=PROTOBUF).status_code == 200
+    assert len(stored(system, "log")) == 1 and batches(system) == []
