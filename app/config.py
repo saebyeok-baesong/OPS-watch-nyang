@@ -67,8 +67,11 @@ class Settings(BaseSettings):
 
     # 근거 수집. 비우면 그 근거 없이 접수한다
     loki_url: str = ""
-    # 장애의 5xx 통계. 비우면 그 조회는 503 이다
+
+    # 장애의 5xx 통계를 읽고 OTLP 로 받은 지표를 넘기는 곳. 비우면 통계 조회는 503 이고 지표는 DB 에만 둔다
     prometheus_url: str = ""
+    # 매무새 stdout 수집을 끄기 전에는 Loki 에 같은 줄이 두 번 들어가 끈다(SPEC service-otlp.md 옮기는 순서 4)
+    otlp_logs_to_loki: bool = False
 
     # Discord. 메시지 게시와 승인 버튼을 봇 하나가 맡는다
     discord_bot_token: str = ""

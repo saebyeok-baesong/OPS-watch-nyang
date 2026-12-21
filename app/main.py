@@ -1,16 +1,20 @@
-"""통합 API. Alertmanager 알림(3단계 접수), 보안 스캔 결과, 공통 형식 이벤트, 서비스의 1분 HTTP 요약을 받는다.
+"""통합 API. Alertmanager 알림(3단계 접수), 보안 스캔 결과, 공통 형식 이벤트, 서비스의 1분 HTTP 요약, 서비스의 OTLP 로그·트레이스·지표를 받는다.
 
 알림은 근거(스택트레이스, Pod 로그와 이벤트, 직전 배포)를 붙여 큐에 넣고 바로 202를 돌려준다.
 보안 결과는 비밀값을 버리고 security 스키마에 쌓는다. 요약은 워커가 하루에 한 번 한다.
 실행: uvicorn app.main:app
 """
 import logging
+import threading
 import uuid
+import zlib
+from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
 
 import httpx
 import psycopg
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST
 from redis.exceptions import RedisError
@@ -24,12 +28,27 @@ from app.deploys import ImagesFileError, deploy_from_history
 from app.events import Event
 from app.incident import AnalyzeJob, Deploy, Evidence, Incident, ResolvedJob
 from app.incident_metrics import IncidentMetrics, compute
+from app.otlp import InvalidRequest, SignalName, receive, response
 from app.ingest import CALLER_SERVICE, ORIGIN_SERVICE, EventBatch, HttpSummary, InvalidEvent, check
 from app.security.findings import SecurityReportIn, Source, parse
 from app.sources.loki import LokiError
 from app.sources.prometheus import PrometheusError
 
 log = logging.getLogger("api")
+
+OTLP_MAX_BYTES = 4 * 1024 * 1024  # 압축을 풀기 전
+OTLP_MAX_INFLATED = 32 * 1024 * 1024
+PROTOBUF = "application/x-protobuf"
+
+
+def inflate(body: bytes) -> bytes:
+    try:
+        out = zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(body, OTLP_MAX_INFLATED + 1)
+    except zlib.error as e:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "body: gzip") from e
+    if len(out) > OTLP_MAX_INFLATED:
+        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "body: too large")
+    return out
 
 
 def collect_evidence(c: ApiContainer, alert: Alert, now: datetime) -> tuple[Evidence, str | None]:
@@ -108,8 +127,19 @@ def accept(c: ApiContainer, inc: Incident) -> tuple[str, bool]:
     return existing, True
 
 
+@asynccontextmanager
+async def forwarding(app: FastAPI):
+    """넘길 곳이 있으면 OTLP 원본을 넘기는 스레드를 띄운다."""
+    c: ApiContainer = app.state.container
+    stop = threading.Event()
+    if c.forwards("metrics") or c.forwards("logs"):
+        threading.Thread(target=c.forwarder.run, args=(stop,), name="telemetry-forward", daemon=True).start()
+    yield
+    stop.set()
+
+
 def create_app(container: ApiContainer | None = None) -> FastAPI:
-    app = FastAPI(title="OPS-watch-nyang", version="0.1.0")
+    app = FastAPI(title="OPS-watch-nyang", version="0.1.0", lifespan=forwarding)
     app.state.container = container or ApiContainer()
 
     app.include_router(records.worker)
@@ -235,6 +265,36 @@ def create_app(container: ApiContainer | None = None) -> FastAPI:
         log.info("http summary received: service=%s window_end=%s requests=%d server_errors=%d",
                  body.service, body.window_end.isoformat(), body.requests, body.server_errors)
         return {"accepted": True}
+
+    @app.post("/otlp/v1/{signal}")
+    async def otlp(signal: SignalName, request: Request, sender: Caller = Depends(allow("maemusae")),
+                   c: ApiContainer = Depends(get_container)) -> Response:
+        """틀린 리소스 묶음은 버리고 나머지를 저장한다. DB 에 쓰지 못하면 503 이라 SDK 가 다시 보낸다."""
+        if request.headers.get("content-type", "").split(";")[0].strip() != PROTOBUF:
+            raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, f"content-type: {PROTOBUF}")
+        body = bytearray()
+        async for chunk in request.stream():
+            body += chunk
+            if len(body) > OTLP_MAX_BYTES:
+                raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "body: too large")
+        raw = bytes(body)
+        encoding = request.headers.get("content-encoding", "identity").strip().lower()
+        if encoding == "gzip":
+            raw = inflate(raw)
+        elif encoding != "identity":
+            raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "content-encoding: gzip")
+        service = CALLER_SERVICE[sender]
+        try:
+            received = receive(signal, raw, service, c.forwards(signal))
+        except InvalidRequest as e:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
+        await run_in_threadpool(c.telemetry.save, signal, received)
+        for reason, n in received.rejected.items():
+            c.metrics.rejected.labels(service=service, reason=reason).inc(n)
+        c.metrics.telemetry.labels(service=service, signal=signal).inc(len(received.rows))
+        if received.rejected:
+            log.warning("otlp rejected: signal=%s stored=%d rejected=%s", signal, len(received.rows), dict(received.rejected))
+        return Response(response(signal, received.rejected), media_type=PROTOBUF)
 
     @app.post("/api/v1/security/{source}", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(allow("security_report"))])
     def security_report(source: Source, body: SecurityReportIn, c: ApiContainer = Depends(get_container)) -> dict:

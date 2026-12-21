@@ -1,7 +1,10 @@
 """PostgreSQL 연결, 스키마, 계정 권한. DB 하나(watchnyang)에 스키마 셋(infra_incident, security, langgraph)을 둔다.
 
-실행: python -m app.db (모든 스키마를 최신으로, 계정 권한까지. 소유자 계정으로 접속한다)
+실행: python -m app.db (모든 스키마를 최신으로, 계정 권한, inf_telemetry 파티션까지. 소유자 계정으로 접속한다)
+      python -m app.db partitions (파티션만. 매일 도는 CronJob)
 """
+import sys
+from datetime import date, datetime, timedelta, timezone
 from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -34,6 +37,10 @@ TABLES = {
         "llm_calls": "SELECT, INSERT",
         # 받은 이벤트 원본
         "inf_service_event": "SELECT, INSERT",
+        # OTLP 로 받은 기록. 지우는 것은 소유자가 파티션째 한다
+        "inf_telemetry": "SELECT, INSERT",
+        # Prometheus, Loki 로 넘길 원본. 넘기면 지운다
+        "inf_telemetry_batch": "SELECT, INSERT, UPDATE, DELETE",
         # 런북을 고치면 옛 조각을 지운다
         "inf_document": "SELECT, INSERT, UPDATE, DELETE",
         "alembic_version": "SELECT",
@@ -124,14 +131,18 @@ def grant_all(s: "Settings") -> None:
     with connect(s) as conn:
         roles = {r[0] for r in conn.execute("SELECT rolname FROM pg_roles")}
         for schema, tables in TABLES.items():
-            actual = {r[0] for r in conn.execute("SELECT tablename FROM pg_tables WHERE schemaname = %s", (schema,))}
+            actual = {r[0] for r in conn.execute(
+                """SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                   WHERE n.nspname = %s AND c.relkind IN ('r', 'p') AND NOT c.relispartition""", (schema,))}
             if diff := sorted(actual ^ tables.keys()):
                 raise RuntimeError(f"app/db.py TABLES 와 {schema} 스키마의 테이블이 다르다: {diff}")
+            # 표마다 준다. 파티션에는 주지 않아 부모 표를 거쳐서만 읽고 쓴다. 언제 만든 파티션이든 권한이 같다
             where = sql.Identifier(schema)
+            names = sql.SQL(", ").join(sql.Identifier(schema, t) for t in sorted(tables))
             for role in {WRITER[schema], *READERS[schema]} & roles:
-                conn.execute(sql.SQL("REVOKE ALL ON ALL TABLES IN SCHEMA {} FROM {}").format(where, sql.Identifier(role)))
+                conn.execute(sql.SQL("REVOKE ALL ON {} FROM {}").format(names, sql.Identifier(role)))
             for role in set(READERS[schema]) & roles:
-                conn.execute(sql.SQL("GRANT SELECT ON ALL TABLES IN SCHEMA {} TO {}").format(where, sql.Identifier(role)))
+                conn.execute(sql.SQL("GRANT SELECT ON {} TO {}").format(names, sql.Identifier(role)))
             if WRITER[schema] in roles:
                 who = sql.Identifier(WRITER[schema])
                 for table, privileges in tables.items():
@@ -140,13 +151,38 @@ def grant_all(s: "Settings") -> None:
                 conn.execute(sql.SQL("GRANT USAGE ON ALL SEQUENCES IN SCHEMA {} TO {}").format(where, who))
 
 
+TELEMETRY_KEEP_DAYS = 30
+TELEMETRY_AHEAD_DAYS = 3
+
+
+def maintain_partitions(s: "Settings", today: date | None = None) -> None:
+    """inf_telemetry 를 받은 날(UTC)로 나눈 파티션을 오늘부터 3일 뒤까지 만들고, 30일 넘게 지난 것을 지운다.
+    다시 실행해도 같은 상태가 된다. 하루 이틀 빠져도 앞의 3일이 있어 받기는 멈추지 않는다."""
+    today = today or datetime.now(timezone.utc).date()
+    with connect(s, options="-c search_path=infra_incident", autocommit=True) as conn:
+        for day in (today + timedelta(days=n) for n in range(TELEMETRY_AHEAD_DAYS + 1)):
+            conn.execute(sql.SQL("CREATE TABLE IF NOT EXISTS {} PARTITION OF inf_telemetry FOR VALUES FROM ({}) TO ({})").format(
+                sql.Identifier(f"inf_telemetry_{day:%Y%m%d}"), sql.Literal(f"{day} 00:00+00"),
+                sql.Literal(f"{day + timedelta(days=1)} 00:00+00")))
+        oldest = today - timedelta(days=TELEMETRY_KEEP_DAYS)
+        for (name,) in conn.execute(
+                """SELECT c.relname FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid
+                   WHERE i.inhparent = 'inf_telemetry'::regclass""").fetchall():
+            if datetime.strptime(name.removeprefix("inf_telemetry_"), "%Y%m%d").date() < oldest:
+                conn.execute(sql.SQL("DROP TABLE {}").format(sql.Identifier(name)))
+
+
 def migrate_all(s: "Settings") -> None:
     for schema in TABLES:
         migrate(s, schema)
+    maintain_partitions(s)
     grant_all(s)
 
 
 if __name__ == "__main__":
     from app.config import get_settings
 
-    migrate_all(get_settings())
+    if sys.argv[1:] == ["partitions"]:
+        maintain_partitions(get_settings())
+    else:
+        migrate_all(get_settings())

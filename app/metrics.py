@@ -90,6 +90,10 @@ class Metrics:
                                            "서비스의 1분 요약을 마지막으로 받은 시각. 요청이 0건이어도 오른다", ["service"],
                                            registry=self.registry)
         self.rejected = Counter("ingest_rejected", "형식이 틀려 저장하지 않은 이벤트 수", ["service", "reason"], registry=self.registry)
+        self.telemetry = Counter("ingest_telemetry_records", "OTLP 로 받아 저장한 로그, span, 지표 데이터 포인트 수", ["service", "signal"],
+                                 registry=self.registry)
+        self.forwarded = Counter("ingest_telemetry_forwarded", "OTLP 원본 묶음을 넘긴 결과. sent, retry, rejected, dropped", ["signal", "outcome"],
+                                 registry=self.registry)
         self.events = Counter("ingest_events", "검사를 지나 처음 저장한 이벤트 수", ["service", "category", "event_name"],
                               registry=self.registry)
         self.registry.register(QueueCollector(queue))
