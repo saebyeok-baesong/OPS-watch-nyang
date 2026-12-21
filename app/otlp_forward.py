@@ -3,6 +3,7 @@
 Prometheus 는 리소스 속성 namespace, container, pod 를 라벨로 올린다(INFRA promoteResourceAttributes). 그래서 넘기기 전에
 k8s.* 값을 그 이름으로 더한다. Loki 줄은 매무새 stdout JSON 과 같은 모양으로 다시 만들어 OPS 조회와 Grafana 검색이 바뀌지 않는다.
 넘기면 행을 지운다. 받는 쪽이 거절하면(4xx) 다시 보내도 같으니 지우고 센다. 그 밖의 실패는 tries 만큼 30초씩 늦춰 다시 보낸다.
+받는 쪽이 멈추면 그 신호는 이번 차례에 더 보내지 않는다. 행을 잠근 채 시간 제한을 20번 기다리면 api 의 DB 연결 하나를 오래 잡기 때문이다.
 """
 import json
 import logging
@@ -82,12 +83,17 @@ class Forwarder:
 
     def forward(self) -> int:
         """넘길 때가 된 행을 넘긴다. 처리한 행 수. 여러 Pod 가 함께 돌아도 한 행은 하나만 잡는다."""
+        down: set[str] = set()
+        done = 0
         with self.pool.connection() as conn, conn.transaction():
             rows = conn.execute(
                 """SELECT batch_id, signal, payload, tries FROM inf_telemetry_batch
                    WHERE received_at + tries * interval '30 seconds' <= now()
                    ORDER BY batch_id LIMIT %s FOR UPDATE SKIP LOCKED""", (BATCH,)).fetchall()
             for r in rows:
+                if r["signal"] in down:
+                    continue
+                done += 1
                 outcome = "sent"
                 try:
                     self.send(r["signal"], bytes(r["payload"]))
@@ -95,6 +101,7 @@ class Forwarder:
                     outcome = "rejected"
                     log.error("telemetry rejected: batch_id=%s signal=%s %s", r["batch_id"], r["signal"], e)
                 except (httpx.HTTPError, OSError) as e:
+                    down.add(r["signal"])
                     if r["tries"] + 1 < MAX_TRIES:
                         conn.execute("UPDATE inf_telemetry_batch SET tries = tries + 1, last_error = %s WHERE batch_id = %s",
                                      (f"{type(e).__name__}: {e}"[:500], r["batch_id"]))
@@ -104,7 +111,7 @@ class Forwarder:
                     log.error("telemetry dropped after %d tries: batch_id=%s signal=%s %s", MAX_TRIES, r["batch_id"], r["signal"], e)
                 conn.execute("DELETE FROM inf_telemetry_batch WHERE batch_id = %s", (r["batch_id"],))
                 self.metrics.forwarded.labels(signal=r["signal"], outcome=outcome).inc()
-        return len(rows)
+        return done
 
     def run(self, stop: threading.Event) -> None:
         while not stop.is_set():

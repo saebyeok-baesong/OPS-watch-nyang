@@ -23,7 +23,8 @@ class Receiver:
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
-        return httpx.Response(self.status, text="nope")
+        status = self.status(request) if callable(self.status) else self.status
+        return httpx.Response(status, text="nope")
 
 
 @pytest.fixture
@@ -98,3 +99,19 @@ def test_a_batch_that_never_goes_through_is_dropped_after_the_last_try(system, s
     forwarder.forward()
     assert batches(system) == []
     assert 'ingest_telemetry_forwarded_total{outcome="dropped",signal="logs"} 1.0' in client.get("/metrics").text
+
+
+def test_a_receiver_that_is_down_is_tried_once_per_round_and_the_other_signal_still_goes(system, sent):
+    client, receiver, forwarder = sent
+    for _ in range(3):
+        client.post("/otlp/v1/logs", content=logs(resource()).SerializeToString(), headers=PROTOBUF)
+    req = ExportMetricsServiceRequest()
+    g = req.resource_metrics.add()
+    g.resource.attributes.extend(resource())
+    g.scope_metrics.add().metrics.append(Metric(name="process.cpu.utilization", gauge={"data_points": [
+        NumberDataPoint(time_unix_nano=T0, as_double=0.5)]}))
+    client.post("/otlp/v1/metrics", content=req.SerializeToString(), headers=PROTOBUF)
+    receiver.status = lambda r: 503 if "loki" in str(r.url) else 204
+    assert forwarder.forward() == 2
+    assert [r.url.host for r in receiver.requests] == ["loki", "prometheus"]
+    assert sorted(n for n, _ in tries(system)) == [0, 0, 1]
