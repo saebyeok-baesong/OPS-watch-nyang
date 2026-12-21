@@ -184,7 +184,7 @@ def _problem(resource: dict, service: str) -> str | None:
 
 class Received(NamedTuple):
     rows: list[Row]
-    payload: bytes | None  # Alloy 로 넘길 원본. 맞는 묶음만, 가린 뒤
+    payload: bytes | None  # Prometheus, Loki 로 넘길 원본. 맞는 묶음만, 가린 뒤
     rejected: Counter  # 사유 -> 버린 건수
 
 

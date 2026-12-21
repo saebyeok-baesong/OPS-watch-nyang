@@ -1,7 +1,7 @@
 """매무새가 OTLP 로 보낸 로그, 트레이스, 지표(SPEC contracts/service-otlp.md).
 
 inf_telemetry 는 기록 하나가 한 행이고 받은 날(UTC)로 나눈다. 파티션은 app.db.maintain_partitions 가 만들고 30일 뒤 지운다.
-inf_telemetry_batch 는 Alloy 로 넘길 원본을 넘길 때까지만 둔다. 넘기면 지우므로 나누지 않는다.
+inf_telemetry_batch 는 Prometheus, Loki 로 넘길 원본을 넘길 때까지만 둔다. 넘기면 지우므로 나누지 않는다.
 
 Revision ID: 0007
 Revises: 0006
