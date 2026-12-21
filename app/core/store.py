@@ -1,5 +1,5 @@
 """장애 기록(infra_incident 스키마)."""
-from datetime import datetime
+from datetime import date, datetime
 from uuid import UUID
 
 from psycopg.types.json import Jsonb
@@ -20,9 +20,27 @@ class IncidentRecord(BaseModel):
     fingerprint: str
     incident: Incident
     result: dict
+    report: str | None
     card_channel_id: str | None
     card_message_id: str | None
     alert_resolved_at: datetime | None
+
+
+class IncidentSummary(BaseModel):
+    """목록의 한 줄. 근거와 보고서 본문은 한 건 조회로 본다."""
+
+    incident_id: str
+    display_id: str
+    status: str
+    alertname: str
+    app: str
+    namespace: str
+    severity: str | None
+    message: str
+    ai_category: str | None
+    alert_started_at: datetime
+    alert_resolved_at: datetime | None
+    created_at: datetime
 
 
 class IncidentReader:
@@ -32,12 +50,26 @@ class IncidentReader:
     def get(self, incident_id: str) -> IncidentRecord | None:
         with self.pool.connection() as conn:
             row = conn.execute(
-                """SELECT incident_id, display_id, analysis_status AS status, fingerprint, incident, analysis_result AS result,
+                """SELECT incident_id, display_id, analysis_status AS status, fingerprint, incident, analysis_result AS result, report,
                           card_channel_id, card_message_id, alert_resolved_at
                    FROM inf_incident_info WHERE incident_id = %s""",
                 (incident_id,),
             ).fetchone()
         return IncidentRecord.model_validate(row) if row else None
+
+    def summaries(self, day: date | None, status: str | None, limit: int) -> list[IncidentSummary]:
+        """최근 시작한 것부터. day 는 알림이 시작한 한국 날짜다."""
+        with self.pool.connection() as conn:
+            rows = conn.execute(
+                """SELECT incident_id, display_id, analysis_status AS status, alertname, app, namespace, severity, message,
+                          ai_category, alert_started_at, alert_resolved_at, created_at
+                   FROM inf_incident_info
+                   WHERE (%(day)s::date IS NULL OR (alert_started_at AT TIME ZONE 'Asia/Seoul')::date = %(day)s)
+                     AND (%(status)s::text IS NULL OR analysis_status = %(status)s)
+                   ORDER BY alert_started_at DESC, display_id DESC LIMIT %(limit)s""",
+                {"day": day, "status": status, "limit": limit},
+            ).fetchall()
+        return [IncidentSummary.model_validate(r) for r in rows]
 
     def display_id(self, incident_id: str) -> str | None:
         """화면과 이벤트에 쓰는 번호(INF-YYYYMMDD-NNN)."""

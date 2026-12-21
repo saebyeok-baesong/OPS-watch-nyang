@@ -77,7 +77,7 @@ Secrets Manager `maemusae/ops`에 넣고 External Secrets로 옮깁니다.
 | `SECURITY_REPORT_TOKEN` | api. 같은 값을 kube-bench Job에도 넣는다. GitHub Actions에는 넣지 않는다 |
 | `WORKER_TOKEN` | api, worker |
 | `APPROVALS_TOKEN` | api, approvals |
-| `FULLSTACK_TOKEN` | api. 풀스택이 장애 조회(`GET /api/v1/incidents/{id}`)만 부른다. 다른 워크로드에는 넣지 않는다 |
+| `FULLSTACK_TOKEN` | api. 풀스택 웹이 읽기(장애 목록, 장애 한 건, 일일 보고)만 부른다. 다른 워크로드에는 넣지 않는다 |
 | `MAEMUSAE_TOKEN` | api. 값은 Secrets Manager `watchnyang/maemusae-ingest-token`. 같은 값을 매무새 api 의 `OPS_INGEST_TOKEN`에도 넣는다 |
 | `OPENAI_API_KEY` | worker. OpenAI 실제 키가 아니라 LiteLLM 가상 키(Secrets Manager `watchnyang/ops-llm-key`). `OPENAI_BASE_URL=http://litellm.watchnyang.svc:4000` 과 같이 준다 |
 | `ACTOR_HMAC_KEY` | approvals. 이벤트 로그에 승인한 사람을 Discord ID 대신 가명(`op_v1_` 뒤 64자, SPEC 공통 이벤트 형식의 가명 규칙)으로 남기는 키. 32자 이상 |

@@ -6,11 +6,11 @@
 """
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 import httpx
 import psycopg
-from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST
 from redis.exceptions import RedisError
@@ -237,6 +237,20 @@ def create_app(container: ApiContainer | None = None) -> FastAPI:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"{source} report: {e}") from e
         run_id = c.security.record_run(source, body.target, body.run_url, findings)
         return {"run_id": run_id, "findings": len(findings)}
+
+    @app.get("/api/v1/incidents", dependencies=[Depends(allow("fullstack"))])
+    def list_incidents(day: date | None = None, analysis_status: str | None = Query(None, alias="status"),
+                       limit: int = Query(50, ge=1, le=200), c: ApiContainer = Depends(get_container)) -> dict:
+        return {"incidents": [i.model_dump(mode="json") for i in c.store.summaries(day, analysis_status, limit)]}
+
+    @app.get("/api/v1/reports/daily/{day}", dependencies=[Depends(allow("fullstack"))])
+    def daily_report(day: date, c: ApiContainer = Depends(get_container)) -> dict:
+        """그날(한국 날짜) 시작한 장애와, 그날 9시에 올린 보안 일일 보고(9시 전 24시간). 보고가 아직 없으면 security 는 null."""
+        security = c.security.report(day)
+        return {"date": day.isoformat(),
+                "incidents": [i.model_dump(mode="json") for i in c.store.summaries(day, None, 200)],
+                "security": {k: security[k] for k in ("counts", "new_count", "summary", "top_actions", "posted_at")}
+                if security and security["status"] == "posted" else None}
 
     @app.get("/api/v1/incidents/{incident_id}", dependencies=[Depends(allow("alertmanager", "approvals", "fullstack"))])
     def get_incident(incident_id: str, c: ApiContainer = Depends(get_container)) -> dict:
