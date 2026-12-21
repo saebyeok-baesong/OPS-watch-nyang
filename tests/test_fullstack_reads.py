@@ -74,3 +74,12 @@ def test_only_the_fullstack_token_reads_the_list_and_daily_report(incidents, sys
         other = TestClient(create_app(system.api), headers=headers)
         assert other.get("/api/v1/incidents").status_code == 401
         assert other.get("/api/v1/reports/daily/2026-11-24").status_code == 401
+
+
+def test_one_incident_carries_its_history_oldest_first(incidents):
+    client, ids = incidents
+    history = client.get(f"/api/v1/incidents/{ids['MaemusaeUnhandledException']}").json()["history"]
+    assert [(h["entry_type"], h["title"]) for h in history] == [
+        ("alert", "MaemusaeUnhandledException 경보"), ("receive", "장애 접수"), ("receive", "근거 수집")]
+    assert history[0]["occurred_at"] == "2026-11-23T15:00:00Z", "경보 행은 알림이 시작한 시각이다"
+    assert all(h["event_id"] for h in history) and "detail_body" not in history[0], "원본 이벤트는 event_id 로 찾는다"

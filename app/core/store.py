@@ -90,6 +90,16 @@ class IncidentReader:
                 (incident_id,),
             ).fetchone()
 
+    def history(self, incident_id: str) -> list[dict]:
+        """진행 기록, 오래된 것부터. 원본 이벤트(detail_body)는 event_id 로 찾는다."""
+        with self.pool.connection() as conn:
+            return conn.execute(
+                """SELECT event_id, occurred_at, filter_group, entry_type, badge_label, entry_title AS title, actor_label, model,
+                          summary_text, ai_overridden
+                   FROM inf_incident_history WHERE incident_id = %s ORDER BY occurred_at, history_id""",
+                (incident_id,),
+            ).fetchall()
+
     def actions(self, incident_id: str) -> list[dict]:
         with self.pool.connection() as conn:
             return conn.execute(
