@@ -53,7 +53,8 @@ flowchart LR
 | `app/alerts.py` | Alertmanager payload 파싱과 알림 종류 표 `ALERT_KINDS`. 표 하나가 대상 라벨, 수집할 근거, 롤백 여부를 정한다 |
 | `app/deploys.py` | INFRA `images.yaml` 계약(파싱, 한 줄 바꾸기)과 git 이력에서 직전 배포 찾기 |
 | `app/rollback.py` | 롤백 제안 조건, PR 내용, 승인 처리(권한, 중복, 제안 뒤 변경 확인, PR 열기, PR diff 확인, merge) |
-| `app/main.py` | api 진입점. 알림 webhook, kube-bench 결과 webhook, 공통 이벤트(`POST /api/v1/events`), 서비스 1분 요약(`POST /api/v1/ingest/http-summary`), 장애 조회, `/livez`, `/readyz`, `/metrics` |
+| `app/main.py` | api 진입점. 알림 webhook, kube-bench 결과 webhook, 공통 이벤트(`POST /api/v1/events`), 서비스 1분 요약(`POST /api/v1/ingest/http-summary`), 서비스 OTLP 로그·트레이스·지표(`POST /otlp/v1/{logs,traces,metrics}`), 장애 조회, `/livez`, `/readyz`, `/metrics` |
+| `app/otlp.py` | OTLP 수신. 리소스 묶음 검사, 2차 마스킹, `inf_telemetry`(기록), `inf_telemetry_batch`(Alloy 로 넘길 원본) 저장 |
 | `app/events.py`, `app/ingest.py` | 공통 이벤트를 stdout 에 남기는 쪽과, 통합 API 에서 검사해 원본(`sec_event`, `inf_service_event`)과 장애 히스토리에 넣고 세는 쪽. 저장이 실패해도 로그를 다시 보내면 같은 행이 된다 |
 | `app/records.py`, `app/api_client.py`, `app/auth.py` | worker 와 승인 봇이 저장하는 주소와 그것을 부르는 쪽, 프로그램별 토큰(매무새 포함) |
 | `app/container.py` | 프로그램별 의존성 조립. DB 에 쓰는 구성 요소는 `ApiContainer` 에만 있다 |

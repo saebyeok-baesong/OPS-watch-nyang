@@ -21,7 +21,8 @@ def denied(role: str, query: str) -> None:
         run(role, query)
 
 
-RECORDS = {"inf_incident_history": "history_id", "inf_action_click": "click_id", "llm_calls": "llm_call_id", "security_runs": "id"}
+RECORDS = {"inf_incident_history": "history_id", "inf_action_click": "click_id", "llm_calls": "llm_call_id", "security_runs": "id",
+           "inf_telemetry": "telemetry_id"}
 
 
 def test_only_the_api_account_writes_and_records_are_append_only(database):
