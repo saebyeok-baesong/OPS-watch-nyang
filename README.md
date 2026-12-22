@@ -116,7 +116,7 @@ flowchart LR
 | `ALERTMANAGER_TOKEN` | api | Alertmanager가 `Authorization: Bearer`로 보내는 값 |
 | `SECURITY_REPORT_TOKEN` | api | kube-bench Job이 보내는 값. 장애 접수 토큰과 나눴다 |
 | `WORKER_TOKEN`, `APPROVALS_TOKEN` | api와 각 프로그램 | worker와 승인 봇이 통합 API 에 보낼 때 쓰는 값. 서로의 이름으로 보낼 수 없게 나눴다 |
-| `FULLSTACK_TOKEN` | api | 풀스택 웹이 읽기만 할 때 쓰는 값. 장애 목록 `GET /api/v1/incidents?day=&status=&limit=`, 한 건(AI 보고서 본문 `report`, 진행 기록 `history` 포함) `GET /api/v1/incidents/{id}`, 5xx 통계 `GET /api/v1/incidents/{id}/metrics`, 일일 보고 `GET /api/v1/reports/daily/{day}`(그날 KST 장애와 그날 9시 보안 보고). 비우면 꺼진다 |
+| `FULLSTACK_TOKEN` | api | 풀스택 웹이 읽기만 할 때 쓰는 값. 장애 목록 `GET /api/v1/incidents?day=&status=&limit=`, 한 건(AI 보고서 본문 `report`, 진행 기록 `history` 포함) `GET /api/v1/incidents/{id}`, 5xx 통계 `GET /api/v1/incidents/{id}/metrics`, 일일 보고 `GET /api/v1/reports/daily/{day}`(그날 KST 장애와 그날 9시 보안 보고), 트레이스(SPEC `contracts/traces-read.md`) `GET /api/v1/incidents/{id}/traces`, `GET /api/v1/traces/{trace_id}`, `GET /api/v1/reports/daily/{day}/traces`. 비우면 꺼진다 |
 | `MAEMUSAE_TOKEN` | api | 매무새 api 가 이벤트와 1분 요약을 보낼 때 쓰는 값. 매무새 쪽 `OPS_INGEST_TOKEN` 과 같다. 이 토큰의 이벤트는 `service` 가 `maemusae-api` 여야 한다 |
 | `REDIS_URL` | api, worker | 큐와 캐시 |
 | `DATABASE_URL` | api, worker, migrate | RDS ops 의 DB `watchnyang`. 스키마 `infra_incident`(장애, 받은 인프라 이벤트 원본, 런북 벡터, LLM 호출, 조치), `security`(보안 사건, 받은 보안 이벤트 원본, 스캔 결과, 일일 보고, 가져온 S3 키), `langgraph`(체크포인트) |

@@ -1,0 +1,220 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "장애 구간의 트레이스",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "incident_id",
+    "service",
+    "start",
+    "end",
+    "expired",
+    "server_spans",
+    "error_spans",
+    "errors",
+    "slowest"
+  ],
+  "properties": {
+    "incident_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "service": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "start": {
+      "$ref": "#/$defs/time"
+    },
+    "end": {
+      "$ref": "#/$defs/time"
+    },
+    "expired": {
+      "type": "boolean"
+    },
+    "server_spans": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "error_spans": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "errors": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "allOf": [
+          {
+            "$ref": "#/$defs/span"
+          },
+          {
+            "properties": {
+              "error": {
+                "const": true
+              }
+            }
+          }
+        ]
+      }
+    },
+    "slowest": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "$ref": "#/$defs/span"
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "service": {
+            "type": "null"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "server_spans": {
+            "type": "null"
+          },
+          "error_spans": {
+            "type": "null"
+          },
+          "errors": {
+            "maxItems": 0
+          },
+          "slowest": {
+            "maxItems": 0
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "server_spans": {
+            "type": "integer"
+          },
+          "error_spans": {
+            "type": "integer"
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "time": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$"
+    },
+    "hex32": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "hex16": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{16}$"
+    },
+    "span": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "trace_id",
+        "span_id",
+        "request_id",
+        "name",
+        "method",
+        "route",
+        "status_code",
+        "start",
+        "duration_ms",
+        "error",
+        "status_message"
+      ],
+      "properties": {
+        "trace_id": {
+          "$ref": "#/$defs/hex32"
+        },
+        "span_id": {
+          "$ref": "#/$defs/hex16"
+        },
+        "request_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "method": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "route": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status_code": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 100,
+          "maximum": 599
+        },
+        "start": {
+          "$ref": "#/$defs/time"
+        },
+        "duration_ms": {
+          "type": "number",
+          "minimum": 0
+        },
+        "error": {
+          "type": "boolean"
+        },
+        "status_message": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "error": {
+                "const": false
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "status_code": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "maximum": 499
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}
