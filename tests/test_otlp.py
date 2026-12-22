@@ -124,6 +124,18 @@ def test_spans_stay_in_the_database_only(system, client):
     assert batches(system) == [], "트레이스는 Tempo 를 두기 전까지 Alloy 로 넘기지 않는다"
 
 
+def test_query_strings_are_not_stored(system, client):
+    req = ExportTraceServiceRequest()
+    g = req.resource_spans.add()
+    g.resource.attributes.extend(resource())
+    g.scope_spans.add().spans.append(Span(
+        trace_id=TRACE, span_id=SPAN, name="GET /callback", start_time_unix_nano=T0, end_time_unix_nano=T0 + 1,
+        attributes=kv(**{"url.path": "/callback", "url.query": "code=s3cret", "url.full": "https://provider.example/me?token=s3cret"})))
+    assert client.post("/otlp/v1/traces", content=req.SerializeToString(), headers=PROTOBUF).status_code == 200
+    [row] = stored(system, "span")
+    assert row["attrs"] == {"url.path": "/callback", "url.full": "https://provider.example/me"}
+
+
 def test_histogram_points_are_one_row_each(system, client):
     req = ExportMetricsServiceRequest()
     g = req.resource_metrics.add()

@@ -72,6 +72,14 @@ def as_dict(kvs: Iterable[KeyValue]) -> dict:
     return {kv.key: as_python(kv.value) for kv in kvs}
 
 
+def _without_query(attrs: dict) -> dict:
+    """주소의 ? 뒤는 저장하지 않는다(SPEC service-otlp.md). 로그인 코드와 검색어는 모양이 없어 마스킹으로 찾지 못한다. 매무새도 보내기 전에 지운다."""
+    kept = {k: v for k, v in attrs.items() if k != "url.query"}
+    if isinstance(url := kept.get("url.full"), str):
+        kept["url.full"] = url.partition("?")[0]
+    return kept
+
+
 def _time(nanos: int) -> datetime:
     return datetime.fromtimestamp(nanos / 1e9, timezone.utc)
 
@@ -110,7 +118,7 @@ def _spans(group: ResourceSpans, base: dict) -> Iterator[Row]:
                 "end": _time(s.end_time_unix_nano).isoformat(),
                 "duration_ms": round((s.end_time_unix_nano - s.start_time_unix_nano) / 1e6, 3),
                 "status": Status.StatusCode.Name(s.status.code).removeprefix("STATUS_CODE_").lower(),
-                "status_message": s.status.message or None, "attrs": as_dict(s.attributes),
+                "status_message": s.status.message or None, "attrs": _without_query(as_dict(s.attributes)),
                 "events": [{"name": e.name, "time": _time(e.time_unix_nano).isoformat(), "attrs": as_dict(e.attributes)}
                            for e in s.events],
                 **_ids(s.trace_id, s.span_id), "parent_span_id": s.parent_span_id.hex() or None})
