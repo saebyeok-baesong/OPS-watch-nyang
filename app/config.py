@@ -75,6 +75,10 @@ class Settings(BaseSettings):
     # 매무새 stdout 수집을 끄기 전에는 Loki 에 같은 줄이 두 번 들어가 끈다(SPEC service-otlp.md 옮기는 순서 4)
     otlp_logs_to_loki: bool = False
 
+    # 와치냥 웹에 장애 알림을 보내는 곳(SERVICE-watch-nyang 백엔드). 비우면 보내지 않는다. 서명 비밀값이 함께 있어야 한다
+    web_notify_url: str = ""
+    web_notify_secret: str = ""
+
     # Discord. 메시지 게시와 승인 버튼을 봇 하나가 맡는다
     discord_bot_token: str = ""
     discord_incident_channel_id: str = ""

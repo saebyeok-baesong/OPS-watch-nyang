@@ -94,6 +94,8 @@ class Metrics:
                                  registry=self.registry)
         self.forwarded = Counter("ingest_telemetry_forwarded", "OTLP 원본 묶음을 넘긴 결과. sent, retry, rejected, dropped", ["signal", "outcome"],
                                  registry=self.registry)
+        self.web_notified = Counter("ops_web_notifications", "와치냥 웹에 보낸 장애 알림 결과. sent, retry, dropped", ["event", "outcome"],
+                                    registry=self.registry)
         self.events = Counter("ingest_events", "검사를 지나 처음 저장한 이벤트 수", ["service", "category", "event_name"],
                               registry=self.registry)
         self.registry.register(QueueCollector(queue))

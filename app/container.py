@@ -26,6 +26,7 @@ from app.loki_sweep import LokiSweep
 from app.metrics import Metrics
 from app.otlp import TelemetryStore
 from app.traces import TraceReader
+from app.web_notify import WebNotifier
 from app.otlp_forward import Forwarder
 from app.rag.embedder import CachedEmbedder, build_embedder
 from app.rag.ingest import IncrementalIngestor
@@ -125,6 +126,11 @@ class ApiContainer(Container):
     def forwarder(self) -> Forwarder:
         s = self.settings
         return Forwarder(self.db, httpx.Client(timeout=5), s.prometheus_url, s.loki_url, self.metrics)
+
+    @cached_property
+    def web_notifier(self) -> WebNotifier:
+        s = self.settings
+        return WebNotifier(self.db, httpx.Client(timeout=5), s.web_notify_url, s.web_notify_secret, self.metrics)
 
     @cached_property
     def sec_incidents(self) -> SecIncidentStore:
