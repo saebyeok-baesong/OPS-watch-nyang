@@ -2,6 +2,7 @@
 
 리소스 묶음마다 검사한다. 맞는 묶음만 가려서 저장하고, 틀린 묶음은 건수와 사유를 partial_success 로 돌려준다(OTLP 표준).
 가리기는 매무새 redact_pii 와 같은 규칙이다. 규칙을 바꿀 때는 두 곳을 함께 바꾼다.
+로그와 트레이스는 그다음 가드레일(app/guardrail.py)로 한 번 더 가린다. 두 규칙이 서로 놓치는 것이 있어 둘 다 쓴다.
 """
 import re
 from collections import Counter
@@ -38,21 +39,58 @@ def redact(text: str) -> str:
     return _SECRET_RE.sub("[REDACTED]", text)
 
 
-def _redact_value(v: AnyValue) -> None:
+class Text(NamedTuple):
+    """가릴 글자가 든 칸."""
+
+    message: Message
+    field: str
+
+    def get(self) -> str:
+        return getattr(self.message, self.field)
+
+    def set(self, value: str) -> None:
+        setattr(self.message, self.field, value)
+
+
+def _value_texts(v: AnyValue) -> Iterator[Text]:
     kind = v.WhichOneof("value")
     if kind == "string_value":
-        v.string_value = redact(v.string_value)
+        yield Text(v, "string_value")
     elif kind == "array_value":
         for x in v.array_value.values:
-            _redact_value(x)
+            yield from _value_texts(x)
     elif kind == "kvlist_value":
-        _redact_attrs(v.kvlist_value.values)
+        yield from _attr_texts(v.kvlist_value.values)
 
 
-def _redact_attrs(kvs: Iterable[KeyValue]) -> None:
+def _attr_texts(kvs: Iterable[KeyValue]) -> Iterator[Text]:
     for kv in kvs:
         kv.key = kv.key.replace("\0", "")
-        _redact_value(kv.value)
+        yield from _value_texts(kv.value)
+
+
+def _log_texts(group: ResourceLogs) -> Iterator[Text]:
+    for scope in group.scope_logs:
+        for r in scope.log_records:
+            yield from _value_texts(r.body)
+            yield from _attr_texts(r.attributes)
+
+
+def _span_texts(group: ResourceSpans) -> Iterator[Text]:
+    for scope in group.scope_spans:
+        for s in scope.spans:
+            yield from _attr_texts(s.attributes)
+            for e in s.events:
+                yield from _attr_texts(e.attributes)
+            yield Text(s.status, "message")
+
+
+def _point_texts(group: ResourceMetrics) -> Iterator[Text]:
+    for scope in group.scope_metrics:
+        for m in scope.metrics:
+            if kind := m.WhichOneof("data"):
+                for p in getattr(m, kind).data_points:
+                    yield from _attr_texts(p.attributes)
 
 
 def as_python(v: AnyValue) -> Any:
@@ -89,8 +127,6 @@ class Row(NamedTuple):
 def _logs(group: ResourceLogs, base: dict) -> Iterator[Row]:
     for scope in group.scope_logs:
         for r in scope.log_records:
-            _redact_value(r.body)
-            _redact_attrs(r.attributes)
             severity = r.severity_text or SeverityNumber.Name(r.severity_number).removeprefix("SEVERITY_NUMBER_")
             yield Row("log", _time(r.time_unix_nano or r.observed_time_unix_nano),
                       {**base, "scope": scope.scope.name, "severity": severity, "body": as_python(r.body),
@@ -100,10 +136,6 @@ def _logs(group: ResourceLogs, base: dict) -> Iterator[Row]:
 def _spans(group: ResourceSpans, base: dict) -> Iterator[Row]:
     for scope in group.scope_spans:
         for s in scope.spans:
-            _redact_attrs(s.attributes)
-            for e in s.events:
-                _redact_attrs(e.attributes)
-            s.status.message = redact(s.status.message)
             yield Row("span", _time(s.start_time_unix_nano), {
                 **base, "scope": scope.scope.name, "name": s.name,
                 "kind": Span.SpanKind.Name(s.kind).removeprefix("SPAN_KIND_").lower(),
@@ -123,7 +155,6 @@ def _metrics(group: ResourceMetrics, base: dict) -> Iterator[Row]:
             if kind is None:
                 continue
             for p in getattr(m, kind).data_points:
-                _redact_attrs(p.attributes)
                 point = {**base, "scope": scope.scope.name, "name": m.name, "unit": m.unit, "kind": kind,
                          "start": _time(p.start_time_unix_nano).isoformat(), "attrs": as_dict(p.attributes)}
                 if kind in ("gauge", "sum"):
@@ -152,18 +183,19 @@ class Signal(NamedTuple):
     request: type[Message]
     response: type[Message]
     groups: str  # 요청에서 리소스 묶음이 든 칸
+    texts: Callable[[Any], Iterator[Text]]
     rows: Callable[[Any, dict], Iterator[Row]]
     count: Callable[[Any], int]
     rejected: str  # partial_success 에서 버린 건수를 적는 칸
 
 
 SIGNALS: dict[SignalName, Signal] = {
-    "logs": Signal(ExportLogsServiceRequest, ExportLogsServiceResponse, "resource_logs", _logs, _count_logs,
+    "logs": Signal(ExportLogsServiceRequest, ExportLogsServiceResponse, "resource_logs", _log_texts, _logs, _count_logs,
                    "rejected_log_records"),
-    "traces": Signal(ExportTraceServiceRequest, ExportTraceServiceResponse, "resource_spans", _spans, _count_spans,
+    "traces": Signal(ExportTraceServiceRequest, ExportTraceServiceResponse, "resource_spans", _span_texts, _spans, _count_spans,
                      "rejected_spans"),
-    "metrics": Signal(ExportMetricsServiceRequest, ExportMetricsServiceResponse, "resource_metrics", _metrics, _count_points,
-                      "rejected_data_points"),
+    "metrics": Signal(ExportMetricsServiceRequest, ExportMetricsServiceResponse, "resource_metrics", _point_texts, _metrics,
+                      _count_points, "rejected_data_points"),
 }
 
 
@@ -187,8 +219,19 @@ class Received(NamedTuple):
     rejected: Counter  # 사유 -> 버린 건수
 
 
-def receive(name: SignalName, body: bytes, service: str, forward: bool) -> Received:
-    """forward 면 넘길 원본도 만든다."""
+Sanitize = Callable[[list[str]], list[str]]
+
+
+def _mask(texts: list[Text], sanitize: Sanitize | None) -> None:
+    for t in texts:
+        t.set(redact(t.get()))
+    if sanitize and (filled := [t for t in texts if t.get()]):
+        for t, clean in zip(filled, sanitize([t.get() for t in filled]), strict=True):
+            t.set(clean.replace("\0", ""))
+
+
+def receive(name: SignalName, body: bytes, service: str, forward: bool, sanitize: Sanitize | None = None) -> Received:
+    """forward 면 넘길 원본도 만든다. sanitize 는 글자 목록을 받아 같은 순서로 가린 글자를 돌려준다."""
     signal = SIGNALS[name]
     request = signal.request()
     try:
@@ -196,17 +239,19 @@ def receive(name: SignalName, body: bytes, service: str, forward: bool) -> Recei
     except DecodeError as e:
         raise InvalidRequest("body: protobuf") from e
     kept = signal.request()
-    rows: list[Row] = []
+    bases: list[dict] = []
     rejected: Counter = Counter()
     for group in getattr(request, signal.groups):
         resource = as_dict(group.resource.attributes)
         if problem := _problem(resource, service):
             rejected[problem] += signal.count(group)
             continue
-        base = {"service": resource["service.name"], "instance": resource["service.instance.id"],
-                "container": resource["k8s.container.name"]}
-        rows.extend(signal.rows(group, base))
+        bases.append({"service": resource["service.name"], "instance": resource["service.instance.id"],
+                      "container": resource["k8s.container.name"]})
         getattr(kept, signal.groups).append(group)
+    groups = getattr(kept, signal.groups)
+    _mask([t for group in groups for t in signal.texts(group)], sanitize)
+    rows = [row for group, base in zip(groups, bases, strict=True) for row in signal.rows(group, base)]
     payload = kept.SerializeToString() if forward and rows else None
     return Received(rows, payload, rejected)
 

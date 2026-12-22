@@ -1,7 +1,9 @@
 """매무새가 OTLP/HTTP 로 보낸 로그, 트레이스, 지표를 받아 inf_telemetry 에 쓴다(SPEC contracts/service-otlp.md)."""
 import gzip
+import json
 from datetime import date, timedelta
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import ExportLogsServiceRequest, ExportLogsServiceResponse
@@ -180,3 +182,99 @@ def test_nothing_is_queued_when_there_is_nowhere_to_forward(system):
     client = TestClient(create_app(system.api), headers=MAEMUSAE_TOKEN)
     assert client.post("/otlp/v1/logs", content=logs(resource()).SerializeToString(), headers=PROTOBUF).status_code == 200
     assert len(stored(system, "log")) == 1 and batches(system) == []
+
+
+GUARDRAIL = {"guardrail_url": "http://guardrail"}
+
+
+def guarded(system, handler) -> TestClient:
+    """가드레일 자리에 handler 를 둔 통합 API."""
+    system.api.settings = system.api.settings.model_copy(update={**FORWARD, **GUARDRAIL})
+    system.api.guardrail.http = httpx.Client(base_url="http://guardrail", transport=httpx.MockTransport(handler))
+    return TestClient(create_app(system.api), headers=MAEMUSAE_TOKEN)
+
+
+def sanitized(request: httpx.Request, clean=lambda t: t.replace("hunter2", "[SECRET]")) -> httpx.Response:
+    texts = json.loads(request.content)["texts"]
+    if len(texts) > 64:
+        return httpx.Response(422)
+    return httpx.Response(200, json={"results": [{"sanitized_text": clean(t), "privacy_status": "sanitized"} for t in texts]})
+
+
+def password_logs(n: int = 1) -> bytes:
+    req = logs(resource())
+    [scope] = req.resource_logs[0].scope_logs
+    del scope.log_records[:]
+    for i in range(n):
+        scope.log_records.append(LogRecord(time_unix_nano=T0 + i, body=AnyValue(string_value=f"{i} kim@example.com hunter2"),
+                                           attributes=kv(**{"exception.stacktrace": "pw hunter2"})))
+    return req.SerializeToString()
+
+
+def test_guardrail_masks_logs_after_our_own_rules(system):
+    seen = []
+
+    def handler(request):
+        seen.extend(json.loads(request.content)["texts"])
+        return sanitized(request)
+
+    assert guarded(system, handler).post("/otlp/v1/logs", content=password_logs(70), headers=PROTOBUF).status_code == 200
+    rows = stored(system, "log")
+    assert [r["body"] for r in rows] == [f"{i} k***@example.com [SECRET]" for i in range(70)], "나눠 보내도 순서가 맞다"
+    assert {r["attrs"]["exception.stacktrace"] for r in rows} == {"pw [SECRET]"}
+    assert not any("kim@" in t for t in seen), "가드레일에도 먼저 가린 글자를 보낸다"
+    with system.db.connection() as conn:
+        assert b"hunter2" not in conn.execute("SELECT payload FROM inf_telemetry_batch").fetchone()["payload"]
+
+
+def test_guardrail_masks_span_attributes_events_and_status(system):
+    req = ExportTraceServiceRequest()
+    g = req.resource_spans.add()
+    g.resource.attributes.extend(resource())
+    span = Span(trace_id=TRACE, span_id=SPAN, name="GET /orders/{id}", start_time_unix_nano=T0, end_time_unix_nano=T0 + 1,
+                status=Status(message="hunter2"), attributes=kv(a="hunter2", **{"http.route": "/orders/{id}"}))
+    span.events.add(name="exception", time_unix_nano=T0, attributes=kv(b="hunter2"))
+    g.scope_spans.add().spans.append(span)
+    assert guarded(system, sanitized).post("/otlp/v1/traces", content=req.SerializeToString(), headers=PROTOBUF).status_code == 200
+    [row] = stored(system, "span")
+    assert row["attrs"] == {"a": "[SECRET]", "http.route": "/orders/{id}"}
+    assert row["events"][0]["attrs"] == {"b": "[SECRET]"} and row["status_message"] == "[SECRET]"
+
+
+def timeout(_request):
+    raise httpx.ReadTimeout("slow")
+
+
+@pytest.mark.parametrize("handler", [
+    timeout,
+    lambda r: httpx.Response(500),
+    lambda r: httpx.Response(200, json={"results": []}),
+    lambda r: httpx.Response(200, text="hunter2"),
+])
+def test_nothing_is_stored_when_the_guardrail_fails(system, handler, caplog):
+    client = guarded(system, handler)
+    assert client.post("/otlp/v1/logs", content=password_logs(), headers=PROTOBUF).status_code == 503
+    assert stored(system, "log") == [] and batches(system) == []
+    assert "hunter2" not in caplog.text
+    assert 'ingest_guardrail_failures_total{reason="unavailable"} 1.0' in client.get("/metrics").text
+
+
+def test_metrics_do_not_need_the_guardrail(system):
+    req = ExportMetricsServiceRequest()
+    g = req.resource_metrics.add()
+    g.resource.attributes.extend(resource())
+    m = Metric(name="http.server.request.duration", unit="s")
+    m.histogram.data_points.append(HistogramDataPoint(time_unix_nano=T0, count=1, attributes=kv(**{"http.route": "/"})))
+    g.scope_metrics.add().metrics.append(m)
+    assert guarded(system, timeout).post("/otlp/v1/metrics", content=req.SerializeToString(), headers=PROTOBUF).status_code == 200
+    assert len(stored(system, "metric")) == 1
+
+
+def test_a_text_the_guardrail_could_not_finish_is_dropped_and_the_rest_is_kept(system):
+    def handler(request):
+        return httpx.Response(200, json={"results": [
+            {"sanitized_text": t, "privacy_status": "safe_fallback" if t.startswith("0") else "sanitized"}
+            for t in json.loads(request.content)["texts"]]})
+
+    assert guarded(system, handler).post("/otlp/v1/logs", content=password_logs(2), headers=PROTOBUF).status_code == 200
+    assert [r["body"] for r in stored(system, "log")] == ["[마스킹 실패]", "1 k***@example.com hunter2"]

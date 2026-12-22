@@ -26,6 +26,7 @@ from app.container import ApiContainer
 from app.core.fingerprint import fingerprint
 from app.deploys import ImagesFileError, deploy_from_history
 from app.events import Event
+from app.guardrail import GuardrailError
 from app.incident import AnalyzeJob, Deploy, Evidence, Incident, ResolvedJob
 from app.incident_metrics import IncidentMetrics, compute
 from app.otlp import InvalidRequest, SignalName, receive, response
@@ -164,6 +165,11 @@ def create_app(container: ApiContainer | None = None) -> FastAPI:
         log.error("prometheus: %s", e)
         return JSONResponse({"detail": "prometheus unavailable"}, status.HTTP_503_SERVICE_UNAVAILABLE)
 
+    @app.exception_handler(GuardrailError)
+    def guardrail_unavailable(_request: Request, e: GuardrailError) -> JSONResponse:
+        log.error("guardrail: %s", e)
+        return JSONResponse({"detail": "guardrail unavailable"}, status.HTTP_503_SERVICE_UNAVAILABLE)
+
     @app.get("/livez")
     def livez() -> dict:
         return {"status": "ok"}
@@ -272,7 +278,7 @@ def create_app(container: ApiContainer | None = None) -> FastAPI:
     @app.post("/otlp/v1/{signal}")
     async def otlp(signal: SignalName, request: Request, sender: Caller = Depends(allow("maemusae")),
                    c: ApiContainer = Depends(get_container)) -> Response:
-        """틀린 리소스 묶음은 버리고 나머지를 저장한다. DB 에 쓰지 못하면 503 이라 SDK 가 다시 보낸다."""
+        """틀린 리소스 묶음은 버리고 나머지를 저장한다. 가리지 못하거나 DB 에 쓰지 못하면 503 이라 SDK 가 다시 보낸다."""
         if request.headers.get("content-type", "").split(";")[0].strip() != PROTOBUF:
             raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, f"content-type: {PROTOBUF}")
         body = bytearray()
@@ -287,8 +293,10 @@ def create_app(container: ApiContainer | None = None) -> FastAPI:
         elif encoding != "identity":
             raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "content-encoding: gzip")
         service = CALLER_SERVICE[sender]
+        # 지표 속성은 경로 틀과 상태 코드뿐이다. 가드레일이 멈춰도 5xx 지표는 받는다
+        sanitize = c.guardrail.sanitize if c.guardrail and signal != "metrics" else None
         try:
-            received = receive(signal, raw, service, c.forwards(signal))
+            received = await run_in_threadpool(receive, signal, raw, service, c.forwards(signal), sanitize)
         except InvalidRequest as e:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
         await run_in_threadpool(c.telemetry.save, signal, received)

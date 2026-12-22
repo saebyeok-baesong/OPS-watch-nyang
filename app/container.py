@@ -17,6 +17,7 @@ from app.core.store import IncidentStore
 from app.db import checkpointer, make_pool
 from app.discord.client import DiscordClient
 from app.events import EventLog
+from app.guardrail import Guardrail
 from app.incident_metrics import MetricsSaver
 from app.infra import make_redis
 from app.ingest import EventStore, check
@@ -112,6 +113,12 @@ class ApiContainer(Container):
     @cached_property
     def telemetry(self) -> TelemetryStore:
         return TelemetryStore(self.db)
+
+    @cached_property
+    def guardrail(self) -> Guardrail | None:
+        s = self.settings
+        return Guardrail(httpx.Client(base_url=s.guardrail_url), s.guardrail_mode, s.guardrail_timeout_sec,
+                         self.metrics.guardrail_failures) if s.guardrail_url else None
 
     @cached_property
     def traces(self) -> TraceReader:
