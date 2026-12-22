@@ -138,3 +138,85 @@ def security_card(report_date: str, counts: dict[str, dict[str, int]], new_count
         fields.append(_field("먼저 할 일", "\n".join(f"- {a}" for a in top_actions[:5])))
     embed = {"title": f"🛡️ 보안 일일 보고 · {report_date}", "color": color, "fields": fields[:25]}
     return {"content": f"🛡️ 보안 일일 보고 {report_date}", "embeds": [embed], "allowed_mentions": {"parse": []}}
+
+
+SEC_INCIDENT_LOOKS = {
+    "P1": Look("🚨", "P1 긴급 (CRITICAL)", 0xE74C3C),
+    "P2": Look("⚠️", "P2 중요 (HIGH)", 0xE67E22),
+    "P3": Look("⚡", "P3 주의 (MEDIUM)", 0xF1C40F),
+    "P4": Look("ℹ️", "P4 일상 (LOW)", 0x3498DB),
+}
+
+
+def _short_ref(ref: str | None) -> str | None:
+    if not ref:
+        return None
+    return ref if len(ref) <= 22 else f"{ref[:18]}…"
+
+
+def security_incident_card(incident: dict) -> dict:
+    """실시간 보안 사건 1건에 대한 Discord Embed 경보 카드를 만든다."""
+    severity = str(incident.get("severity") or "P2")
+    look = SEC_INCIDENT_LOOKS.get(severity, SEC_INCIDENT_LOOKS["P2"])
+    incident_id = str(incident["incident_id"])
+    rule_id = str(incident["rule_id"])
+    title = str(incident.get("title") or incident.get("rule_name") or rule_id)
+    service = str(incident.get("service") or "-")
+    sla_min = incident.get("notify_sla_minutes")
+    sla_text = f"{sla_min}분 이내" if isinstance(sla_min, int) else "-"
+
+    detail_body = incident.get("detail_body") or {}
+    event = detail_body.get("event") if isinstance(detail_body, dict) else None
+    sec = (event.get("security") or {}) if isinstance(event, dict) else {}
+    actor = (event.get("actor") or {}) if isinstance(event, dict) else {}
+    err = (event.get("error") or {}) if isinstance(event, dict) else {}
+
+    fields = [
+        _field("사건 번호", f"`{incident_id}`", inline=True),
+        _field("서비스", f"`{service}`", inline=True),
+        _field("심각도 · SLA", f"`{look.title}` · {sla_text}", inline=True),
+        _field("대응 수준", f"`{incident.get('response_level') or '-'}` · 범위 `{incident.get('block_scope') or '-'}`", inline=True),
+    ]
+    if isinstance(event, dict) and event.get("event_name"):
+        ev_line = f"`{event['event_name']}`"
+        if err.get("code"):
+            ev_line += f" · 오류 `{err['code']}`"
+        fields.append(_field("탐지 이벤트", ev_line, inline=True))
+
+    obs_lines: list[str] = []
+    if ref := _short_ref(sec.get("subject_ref") or actor.get("ref")):
+        obs_lines.append(f"• 대상/계정: `{ref}`")
+    if ref := _short_ref(sec.get("ip_ref")):
+        obs_lines.append(f"• 출처 IP: `{ref}`")
+    if ref := _short_ref(sec.get("resource_ref")):
+        rtype = f" ({sec['resource_type']})" if sec.get("resource_type") else ""
+        obs_lines.append(f"• 대상 자원{rtype}: `{ref}`")
+    if sec.get("failed_count") is not None:
+        obs_lines.append(f"• 누적 실패: `{sec['failed_count']}회`")
+    if sec.get("revoked_count") is not None:
+        obs_lines.append(f"• 폐기 토큰: `{sec['revoked_count']}건`")
+    if obs_lines:
+        fields.append(_field("관측 정보 (Zero-PII)", "\n".join(obs_lines)))
+
+    action_summary = incident.get("auto_action_summary") or (detail_body.get("auto_action") if isinstance(detail_body, dict) else "")
+    if action_summary:
+        fields.append(_field("권고 / 조치 요약", clip(str(action_summary), BODY_MAX)))
+
+    detected_at = incident.get("detected_at")
+    ts = detected_at.isoformat() if hasattr(detected_at, "isoformat") else (str(detected_at) if detected_at else None)
+
+    embed = {
+        "title": clip(f"{look.emoji} [{rule_id}] {title}", TITLE_MAX),
+        "description": clip(f"서비스 `{service}`에서 보안 사건 `{incident_id}`이(가) 탐지되었습니다.", DESC_MAX),
+        "color": look.color,
+        "fields": fields[:25],
+        "footer": {"text": f"WatchNyang 보안 경보 · {incident_id}"},
+    }
+    if ts:
+        embed["timestamp"] = ts
+
+    return {
+        "content": clip(f"{look.emoji} [{severity}] {rule_id} · {title} (`{service}`)", 200),
+        "embeds": [embed],
+        "allowed_mentions": {"parse": []},
+    }

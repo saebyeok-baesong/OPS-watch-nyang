@@ -115,10 +115,12 @@ class Settings(BaseSettings):
 
     # 보안 일일 보고(한국 시각)
     security_report_hour_kst: int = 9
+    # 실시간 보안 사건 Discord 알림 발송 등급 (쉼표 구분, 기본 P1·P2)
+    security_alert_severities: Annotated[list[str], NoDecode] = ["P1", "P2"]
     # GitHub Actions 스캔 결과가 올라오는 S3 버킷(INFRA output security_scan_bucket). 비우면 가져오지 않는다
     security_scan_bucket: str = ""
 
-    @field_validator("discord_approver_role_ids", mode="before")
+    @field_validator("discord_approver_role_ids", "security_alert_severities", mode="before")
     @classmethod
     def _comma_separated(cls, v):
         return [r.strip() for r in v.split(",") if r.strip()] if isinstance(v, str) else v
