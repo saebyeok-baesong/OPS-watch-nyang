@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     approvals_token: str = "change-me-approvals"
     # 풀스택 웹이 장애와 일일 보고를 읽을 때만 쓴다. 비어 있으면 이 토큰으로는 아무것도 부르지 못한다
     fullstack_token: str = ""
+    # 클러스터 밖에서 ALB 로 장애 이벤트와 보안 결과를 보내는 쪽. 비우면 아무도 못 쓴다
+    external_token: str = ""
     # 매무새 api 가 이벤트와 1분 요약을 보낼 때 쓴다. 매무새 쪽 이름은 OPS_INGEST_TOKEN
     maemusae_token: str = "change-me-maemusae"
     # worker 와 승인 봇이 저장을 보내는 주소

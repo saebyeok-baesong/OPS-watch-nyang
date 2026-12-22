@@ -2,7 +2,7 @@
 from fastapi.testclient import TestClient
 
 from app.main import create_app
-from tests.conftest import FULLSTACK_TOKEN, TOKEN
+from tests.conftest import EXTERNAL_TOKEN, FULLSTACK_TOKEN, TOKEN
 
 
 def test_fullstack_token_only_reads_incidents(system, webhook):
@@ -29,4 +29,31 @@ def test_empty_fullstack_token_lets_nobody_in(system, webhook):
     incident_id = TestClient(create_app(system.api), headers=TOKEN).post("/api/v1/alerts/alertmanager", json=webhook).json()["accepted"][0]
     for header in ("", "Bearer ", "Bearer"):
         res = TestClient(create_app(system.api), headers={"Authorization": header}).get(f"/api/v1/incidents/{incident_id}")
+        assert res.status_code == 401, header
+
+
+def test_external_token_only_sends_events_and_security_reports(system, webhook):
+    """클러스터 밖에서 ALB 로 들어오는 토큰이다. 보내기만 하고 읽거나 바꾸지 못한다."""
+    incident_id = TestClient(create_app(system.api), headers=TOKEN).post("/api/v1/alerts/alertmanager", json=webhook).json()["accepted"][0]
+    client = TestClient(create_app(system.api), headers=EXTERNAL_TOKEN)
+
+    assert client.post("/api/v1/events", json={"events": []}).status_code == 200
+    assert client.post("/api/v1/security/gitleaks", json={"target": "x", "report": []}).status_code == 202
+
+    refused = {
+        "alerts": client.post("/api/v1/alerts/alertmanager", json=webhook),
+        "read": client.get(f"/api/v1/incidents/{incident_id}"),
+        "list": client.get("/api/v1/incidents"),
+        "otlp": client.post("/otlp/v1/traces", content=b""),
+        "http summary": client.post("/api/v1/ingest/http-summary", json={}),
+        "status": client.put(f"/api/v1/incidents/{incident_id}/status", json={}),
+        "actions": client.post(f"/api/v1/incidents/{incident_id}/actions/rollback", json={}),
+    }
+    assert {name: r.status_code for name, r in refused.items()} == dict.fromkeys(refused, 401)
+
+
+def test_empty_external_token_lets_nobody_in(system):
+    system.api.settings.external_token = ""
+    for header in ("", "Bearer ", "Bearer"):
+        res = TestClient(create_app(system.api), headers={"Authorization": header}).post("/api/v1/events", json={"events": []})
         assert res.status_code == 401, header

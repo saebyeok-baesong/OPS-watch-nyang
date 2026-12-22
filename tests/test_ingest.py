@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from app.ingest import MAX_EVENTS
 from app.main import create_app
-from tests.conftest import APPROVALS_TOKEN, MAEMUSAE_TOKEN, ROOT, SECURITY_TOKEN, TOKEN, WORKER_TOKEN
+from tests.conftest import APPROVALS_TOKEN, EXTERNAL_TOKEN, MAEMUSAE_TOKEN, ROOT, SECURITY_TOKEN, TOKEN, WORKER_TOKEN
 from tests.test_events import lines
 from tests.test_incident_schema import incident
 from tests.test_pipeline import drain, evidence, post as post_alert  # noqa: F401 - evidence 는 fixture
@@ -114,6 +114,15 @@ def test_maemusae_sends_only_its_own_events_and_never_relays(post, event, system
         [(0, "service: origin")]
     assert reasons(post(event(service="watchnyang-ops-api"), origin=API, headers=MAEMUSAE_TOKEN)) == [(0, "service: origin")]
 
+
+def test_external_sends_only_as_external(post, event):
+    """밖에서 온 이벤트가 매무새나 와치냥 프로그램이 보낸 것처럼 보이지 않는다."""
+    from tests.test_security_incidents import security_event
+
+    assert post({**security_event(), "service": "external"}, headers=EXTERNAL_TOKEN).json()["opened"], "밖에서 온 보안 이벤트도 사건을 연다"
+    assert reasons(post(security_event(), headers=EXTERNAL_TOKEN)) == [(0, "service: origin")]
+    assert reasons(post(event(service="watchnyang-ops-api"), origin=API, headers=EXTERNAL_TOKEN)) == [(0, "service: origin")]
+    assert reasons(post(event(service="external"), headers=EXTERNAL_TOKEN)) == [(0, "event_name: service")]
 
 def test_inf_events_belong_to_watchnyang(post, event, system):
     """매무새가 와치냥 장애 히스토리에 행을 넣거나 W- 규칙 사건을 열지 못한다."""
