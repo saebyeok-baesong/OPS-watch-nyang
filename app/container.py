@@ -240,7 +240,7 @@ class WorkerContainer(Container):
 
         s = self.settings
         return SecurityIncidentNotifier(
-            self.sec_incidents, self.discord, s.discord_security_channel_id, tuple(s.security_alert_severities)
+            self.sec_incidents, self.discord, self.redis, s.discord_security_channel_id, tuple(s.security_alert_severities)
         )
 
 
