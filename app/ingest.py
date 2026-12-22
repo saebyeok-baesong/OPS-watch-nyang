@@ -40,6 +40,7 @@ CALLER_SERVICE = {
     "worker": "watchnyang-ops-worker",
     "approvals": "watchnyang-ops-approvals",
     "maemusae": "maemusae-api",
+    "external": "external",
 }
 # 로그가 나온 컨테이너 -> 그 컨테이너가 쓸 수 있는 service. 라벨은 Alloy 가 붙여서 프로그램이 속일 수 없다
 ORIGIN_SERVICE = {

@@ -231,7 +231,7 @@ def create_app(container: ApiContainer | None = None) -> FastAPI:
         return {"accepted": accepted, "deduplicated": deduplicated, "already_open": already_open, "resolved": resolved}
 
     @app.post("/api/v1/events")
-    def ingest_events(batch: EventBatch, sender: Caller = Depends(allow("worker", "approvals", "maemusae")),
+    def ingest_events(batch: EventBatch, sender: Caller = Depends(allow("worker", "approvals", "maemusae", "external")),
                       c: ApiContainer = Depends(get_container)) -> dict:
         """하나라도 틀리면 아무것도 저장하지 않고 틀린 항목 번호를 돌려준다.
         origin 을 붙여 와치냥의 다른 프로그램 이벤트를 대신 보낼 수 있는 것은 Loki 를 읽는 worker 뿐이다. 매무새는 직접 보낸다."""
@@ -256,7 +256,7 @@ def create_app(container: ApiContainer | None = None) -> FastAPI:
         return {"stored": stored, "received": len(batch.events), "opened": opened}
 
     @app.post("/api/v1/ingest/http-summary", status_code=status.HTTP_202_ACCEPTED)
-    def http_summary(body: HttpSummary, sender: Caller = Depends(allow("maemusae")), c: ApiContainer = Depends(get_container)) -> dict:
+    def http_summary(body: HttpSummary, sender: Caller = Depends(allow("maemusae", "external")), c: ApiContainer = Depends(get_container)) -> dict:
         if body.service != CALLER_SERVICE[sender]:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "service: origin")
         c.metrics.http_requests.labels(service=body.service).inc(body.requests)
@@ -296,7 +296,7 @@ def create_app(container: ApiContainer | None = None) -> FastAPI:
             log.warning("otlp rejected: signal=%s stored=%d rejected=%s", signal, len(received.rows), dict(received.rejected))
         return Response(response(signal, received.rejected), media_type=PROTOBUF)
 
-    @app.post("/api/v1/security/{source}", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(allow("security_report"))])
+    @app.post("/api/v1/security/{source}", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(allow("security_report", "external"))])
     def security_report(source: Source, body: SecurityReportIn, c: ApiContainer = Depends(get_container)) -> dict:
         try:
             findings = parse(source, body)
