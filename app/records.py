@@ -52,6 +52,10 @@ class ReportIn(BaseModel):
     message_id: str
 
 
+class SecurityNotifiedIn(BaseModel):
+    notified_at: datetime | None = None
+
+
 def found(ok: bool) -> dict:
     if not ok:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
@@ -98,6 +102,15 @@ def claim_report(day: date, c: ApiContainer = Depends(get_container)) -> dict:
 @worker.put("/security/reports/{day}")
 def finish_report(day: date, body: ReportIn, c: ApiContainer = Depends(get_container)) -> dict:
     return found(c.security.finish_report(day, body.counts, body.new_count, body.summary, body.top_actions, body.message_id))
+
+
+@worker.put("/security/incidents/{incident_id}/notified")
+def mark_security_incident_notified(
+    incident_id: str,
+    body: SecurityNotifiedIn = SecurityNotifiedIn(),
+    c: ApiContainer = Depends(get_container),
+) -> dict:
+    return found(c.sec_incidents.mark_notified(incident_id, body.notified_at))
 
 
 @approvals.post("/incidents/{incident_id}/actions/{action}")

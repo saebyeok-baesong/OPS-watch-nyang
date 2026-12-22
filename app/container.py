@@ -10,7 +10,7 @@ from typing import Any
 
 import httpx
 
-from app.api_client import ApprovalIncidents, OpsApi, WorkerIncidents, WorkerSecurity
+from app.api_client import ApprovalIncidents, OpsApi, WorkerIncidents, WorkerSecIncidents, WorkerSecurity
 from app.config import Settings, get_settings
 from app.core.queue import IncidentQueue
 from app.core.store import IncidentStore
@@ -229,6 +229,19 @@ class WorkerContainer(Container):
 
         s = self.settings
         return SecurityDigest(self.security, self.router, self.discord, s.discord_security_channel_id, s.security_report_hour_kst)
+
+    @cached_property
+    def sec_incidents(self) -> WorkerSecIncidents:
+        return WorkerSecIncidents(self.db, self.api)
+
+    @cached_property
+    def sec_alerts(self):
+        from app.security.alerts import SecurityIncidentNotifier
+
+        s = self.settings
+        return SecurityIncidentNotifier(
+            self.sec_incidents, self.discord, s.discord_security_channel_id, tuple(s.security_alert_severities)
+        )
 
 
 class ApprovalsContainer(Container):

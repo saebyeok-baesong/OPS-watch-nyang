@@ -228,6 +228,10 @@ def run_forever() -> None:
             if c.scans:
                 c.scans.tick(now)
             c.digest.tick(now)
+            try:
+                c.sec_alerts.tick(now)
+            except Exception:  # noqa: BLE001 - 보안 알림 오류가 인프라 분석 루프를 막지 않는다
+                log.exception("security incident alert tick failed")
             c.metrics_saver.tick(now)
         except RedisConnectionError:
             # 처리 중이던 메시지는 pending으로 남아 다시 처리된다

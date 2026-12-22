@@ -7,7 +7,7 @@ import logging
 import time
 import uuid
 from collections.abc import Callable
-from datetime import date
+from datetime import date, datetime
 from urllib.parse import quote
 
 import httpx
@@ -16,6 +16,7 @@ from app.core import retry
 from app.core.store import IncidentReader, IncidentRecord
 from app.llm.cost import LlmCall
 from app.rag.ingest import DocumentChange
+from app.security.incidents import SecIncidentReader
 from app.security.store import SecurityReader
 
 log = logging.getLogger(__name__)
@@ -107,6 +108,18 @@ class WorkerSecurity(SecurityReader):
                       message_id: str) -> None:
         self.api.save("PUT", f"/security/reports/{day}", json={"counts": counts, "new_count": new_count, "summary": summary,
                                                                "top_actions": top_actions, "message_id": message_id})
+
+
+class WorkerSecIncidents(SecIncidentReader):
+    """보안 사건은 DB 에서 직접 읽고, Discord 알림 완료 기록만 통합 API 로 보낸다."""
+
+    def __init__(self, pool, api: OpsApi):
+        super().__init__(pool)
+        self.api = api
+
+    def mark_notified(self, incident_id: str, notified_at: datetime | None = None) -> None:
+        body = {"notified_at": notified_at.isoformat()} if notified_at else {}
+        self.api.save("PUT", f"/security/incidents/{quote(incident_id, safe='')}/notified", json=body)
 
 
 class ApprovalIncidents:
