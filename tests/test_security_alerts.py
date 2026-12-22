@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.discord import cards
+from app.infra import make_redis
 from app.main import create_app
 from app.security.alerts import SecurityIncidentNotifier
 from app.security.incidents import detect
@@ -96,6 +97,10 @@ class _MemorySecStore:
         return True
 
 
+def _redis():
+    return make_redis("fakeredis://")
+
+
 class _StubDiscord:
     def __init__(self, *, enabled: bool = True, fail: bool = False):
         self.enabled = enabled
@@ -120,7 +125,7 @@ def test_notifier_posts_p1_p2_once_and_retries_when_discord_fails():
          "notify_sla_minutes": 1440, "auto_action_summary": "차단 유지", "detail_body": {}},
     ])
     discord = _StubDiscord(enabled=True, fail=True)
-    notifier = SecurityIncidentNotifier(store, discord, "C-SEC", ("P1", "P2"))
+    notifier = SecurityIncidentNotifier(store, discord, _redis(), "C-SEC", ("P1", "P2"))
 
     # 1) Discord 실패 시 mark_notified 하지 않아 다음 tick 에서 재시도 가능
     assert notifier.tick(now) == []
@@ -144,7 +149,7 @@ def test_notifier_marks_notified_when_discord_disabled():
          "severity": "P1", "block_scope": "JOB", "response_level": "L5", "detected_at": now,
          "notify_sla_minutes": 30, "auto_action_summary": "차단", "detail_body": {}},
     ])
-    notifier = SecurityIncidentNotifier(store, _StubDiscord(enabled=False), "C-SEC", ("P1", "P2"))
+    notifier = SecurityIncidentNotifier(store, _StubDiscord(enabled=False), _redis(), "C-SEC", ("P1", "P2"))
     assert notifier.tick(now) == ["INC-20261222-001"]
     assert notifier.tick(now) == []
 
@@ -189,3 +194,56 @@ def test_mark_notified_endpoint_allows_only_worker_token():
         headers={"Authorization": "Bearer w-tok"},
     )
     assert missing.status_code == 404
+
+
+def _p1(incident_id: str = "INC-20261222-001") -> dict:
+    return {"incident_id": incident_id, "service": "external", "title": "권한 상승", "rule_id": "ACC-01",
+            "severity": "P1", "block_scope": "ACCOUNT", "response_level": "L5",
+            "detected_at": datetime(2026, 12, 22, 3, 0, tzinfo=timezone.utc),
+            "notify_sla_minutes": 30, "auto_action_summary": "세션 폐기", "detail_body": {}}
+
+
+class _StaleSecStore(_MemorySecStore):
+    """다른 worker 가 완료 기록을 남기기 전에 읽은 것처럼, 기록과 상관없이 계속 같은 사건을 돌려준다."""
+
+    def unnotified(self, severities=("P1", "P2"), limit: int = 20) -> list[dict]:
+        return [r for r in self.rows if r["severity"] in severities][:limit]
+
+
+def test_two_workers_post_each_incident_once():
+    now = datetime(2026, 12, 22, 3, 0, tzinfo=timezone.utc)
+    store, discord, redis = _StaleSecStore([_p1()]), _StubDiscord(), _redis()
+    first = SecurityIncidentNotifier(store, discord, redis, "C-SEC")
+    second = SecurityIncidentNotifier(store, discord, redis, "C-SEC")
+
+    assert first.tick(now) == ["INC-20261222-001"]
+    assert second.tick(now) == []
+    assert first.tick(now) == []
+    assert len(discord.posts) == 1
+
+
+class _MarkFailsStore(_StaleSecStore):
+    def mark_notified(self, incident_id: str, notified_at: datetime | None = None) -> bool:
+        raise RuntimeError("ops-api down")
+
+
+def test_posted_but_unmarked_incident_is_not_reposted_and_others_continue():
+    now = datetime(2026, 12, 22, 3, 0, tzinfo=timezone.utc)
+    store, discord = _MarkFailsStore([_p1("INC-20261222-001"), _p1("INC-20261222-002")]), _StubDiscord()
+    notifier = SecurityIncidentNotifier(store, discord, _redis(), "C-SEC")
+
+    assert notifier.tick(now) == []
+    assert notifier.tick(now) == []
+    assert len(discord.posts) == 2
+
+
+def test_failed_post_releases_claim_for_other_worker():
+    now = datetime(2026, 12, 22, 3, 0, tzinfo=timezone.utc)
+    store, redis = _MemorySecStore([_p1()]), _redis()
+    failing = SecurityIncidentNotifier(store, _StubDiscord(fail=True), redis, "C-SEC")
+    healthy_discord = _StubDiscord()
+    healthy = SecurityIncidentNotifier(store, healthy_discord, redis, "C-SEC")
+
+    assert failing.tick(now) == []
+    assert healthy.tick(now) == ["INC-20261222-001"]
+    assert len(healthy_discord.posts) == 1
