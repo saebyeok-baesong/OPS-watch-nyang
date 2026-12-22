@@ -29,6 +29,7 @@ from app.events import Event
 from app.incident import AnalyzeJob, Deploy, Evidence, Incident, ResolvedJob
 from app.incident_metrics import IncidentMetrics, compute
 from app.otlp import InvalidRequest, SignalName, receive, response
+from app.traces import SERVICES, DailyTraces, IncidentTraces, Trace
 from app.ingest import CALLER_SERVICE, ORIGIN_SERVICE, EventBatch, HttpSummary, InvalidEvent, check
 from app.security.findings import SecurityReportIn, Source, parse
 from app.sources.loki import LokiError
@@ -326,6 +327,27 @@ def create_app(container: ApiContainer | None = None) -> FastAPI:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "incident not found")
         return {**record.model_dump(mode="json"), "actions": c.store.actions(incident_id),
                 "history": c.store.history(incident_id)}
+
+    @app.get("/api/v1/incidents/{incident_id}/traces", dependencies=[Depends(allow("fullstack"))])
+    def get_incident_traces(incident_id: str, limit: int = Query(10, ge=1, le=50),
+                            c: ApiContainer = Depends(get_container)) -> IncidentTraces:
+        record = c.store.get(incident_id)
+        if record is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "incident not found")
+        return c.traces.incident(record, datetime.now(timezone.utc), limit)
+
+    @app.get("/api/v1/traces/{trace_id}", dependencies=[Depends(allow("fullstack"))])
+    def get_trace(trace_id: str, c: ApiContainer = Depends(get_container)) -> Trace:
+        if (trace := c.traces.trace(trace_id)) is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "trace not found")
+        return trace
+
+    @app.get("/api/v1/reports/daily/{day}/traces", dependencies=[Depends(allow("fullstack"))])
+    def daily_traces(day: date, service: str = "maemusae-api", c: ApiContainer = Depends(get_container)) -> DailyTraces:
+        """그날(한국 날짜) 서버 span 의 경로별 요약."""
+        if service not in SERVICES:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown service")
+        return c.traces.daily(day, service, datetime.now(timezone.utc))
 
     @app.get("/api/v1/incidents/{incident_id}/metrics", dependencies=[Depends(allow("fullstack"))])
     def get_incident_metrics(incident_id: str, c: ApiContainer = Depends(get_container)) -> IncidentMetrics:

@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "하루 경로별 트레이스 요약",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "date",
+    "service",
+    "start",
+    "end",
+    "expired",
+    "server_spans",
+    "error_spans",
+    "routes"
+  ],
+  "properties": {
+    "date": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "service": {
+      "type": "string",
+      "minLength": 1
+    },
+    "start": {
+      "$ref": "#/$defs/time"
+    },
+    "end": {
+      "$ref": "#/$defs/time"
+    },
+    "expired": {
+      "type": "boolean"
+    },
+    "server_spans": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "error_spans": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "routes": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "method",
+          "route",
+          "requests",
+          "server_errors",
+          "error_rate",
+          "p95_ms",
+          "max_ms"
+        ],
+        "properties": {
+          "method": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "route": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "requests": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "server_errors": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "error_rate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "p95_ms": {
+            "type": "number",
+            "minimum": 0
+          },
+          "max_ms": {
+            "type": "number",
+            "minimum": 0
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "time": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$"
+    }
+  }
+}
