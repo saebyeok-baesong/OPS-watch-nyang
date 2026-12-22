@@ -130,11 +130,13 @@ def accept(c: ApiContainer, inc: Incident) -> tuple[str, bool]:
 
 @asynccontextmanager
 async def forwarding(app: FastAPI):
-    """넘길 곳이 있으면 OTLP 원본을 넘기는 스레드를 띄운다."""
+    """넘길 곳이 있으면 OTLP 원본을 넘기는 스레드를, 와치냥 웹 주소가 있으면 장애 알림을 보내는 스레드를 띄운다."""
     c: ApiContainer = app.state.container
     stop = threading.Event()
     if c.forwards("metrics") or c.forwards("logs"):
         threading.Thread(target=c.forwarder.run, args=(stop,), name="telemetry-forward", daemon=True).start()
+    if c.settings.web_notify_url:
+        threading.Thread(target=c.web_notifier.run, args=(stop,), name="web-notify", daemon=True).start()
     yield
     stop.set()
 
