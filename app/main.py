@@ -256,7 +256,7 @@ def create_app(container: ApiContainer | None = None) -> FastAPI:
         return {"stored": stored, "received": len(batch.events), "opened": opened}
 
     @app.post("/api/v1/ingest/http-summary", status_code=status.HTTP_202_ACCEPTED)
-    def http_summary(body: HttpSummary, sender: Caller = Depends(allow("maemusae")), c: ApiContainer = Depends(get_container)) -> dict:
+    def http_summary(body: HttpSummary, sender: Caller = Depends(allow("maemusae", "external")), c: ApiContainer = Depends(get_container)) -> dict:
         if body.service != CALLER_SERVICE[sender]:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "service: origin")
         c.metrics.http_requests.labels(service=body.service).inc(body.requests)
