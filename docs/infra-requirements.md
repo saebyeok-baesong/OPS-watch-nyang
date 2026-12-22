@@ -20,6 +20,7 @@ OPS 이미지 하나를 INFRA `gitops/`에서 세 Deployment와 마이그레이�
 - `inf_telemetry` 는 받은 날(UTC)로 나눕니다. 소유자 계정(migrate Job 과 같은 접속)으로 `python -m app.db partitions` 를 하루 한 번 돌리는 CronJob 이 있어야 합니다. 3일 앞 파티션을 만들고 30일 지난 파티션을 지웁니다. 빠지면 3일 뒤부터 OTLP 저장이 503 으로 실패합니다.
 - api 는 OTLP 지표를 `PROMETHEUS_URL` 의 `/api/v1/otlp/v1/metrics` 로 넘깁니다. Prometheus 에 OTLP 수신기(`enableOTLPReceiver`)를 켜고 리소스 속성 `namespace`, `container`, `pod` 를 라벨로 올려야(`otlp.promoteResourceAttributes`) 합니다. 비우면 넘기지 않습니다.
 - OTLP 로그는 `OTLP_LOGS_TO_LOKI=true` 일 때만 `LOKI_URL` 의 push API 로 넘깁니다. 매무새 stdout 수집을 끄기 전에는 같은 줄이 두 번 들어가므로 false 로 둡니다. false 여도 DB 에는 남습니다.
+- api 는 받은 OTLP 로그와 트레이스를 `GUARDRAIL_URL`(`http://guardrail.watchnyang.svc.cluster.local:8000`)의 `POST /v1/sanitize-logs` 로 가린 뒤 저장합니다. 가드레일 NetworkPolicy 가 ops-api 를 받아야 합니다. `GUARDRAIL_MODE=deep` 은 가드레일에 `GUARDRAIL_ENABLE_ML=true` 가 있어야 이름과 주소를 가립니다. 꺼져 있으면 오류 없이 `fast` 와 같게 동작합니다. 가드레일이 멈추면 503 을 주고, 매무새가 다시 보내다 포기한 로그와 트레이스는 잃습니다. 지표는 영향을 받지 않습니다.
 - 넘기기 실패는 지표 `ingest_telemetry_forwarded_total{outcome="retry"|"dropped"|"rejected"}` 로 셉니다. dropped, rejected 가 늘면 알리는 규칙이 필요합니다.
 - approvals를 두 개 띄우면 두 봇 세션이 같은 클릭을 받을 수 있습니다. merge는 DB 제약 때문에 한 번이지만 답이 두 번 달립니다. 그래서 한 개입니다.
 - 런북은 이미지 안 `knowledge/`에 있고 worker가 시작할 때 바뀐 청크만 임베딩합니다. 따로 Job이 필요 없습니다.

@@ -55,6 +55,7 @@ flowchart LR
 | `app/rollback.py` | 롤백 제안 조건, PR 내용, 승인 처리(권한, 중복, 제안 뒤 변경 확인, PR 열기, PR diff 확인, merge) |
 | `app/main.py` | api 진입점. 알림 webhook, kube-bench 결과 webhook, 공통 이벤트(`POST /api/v1/events`), 서비스 1분 요약(`POST /api/v1/ingest/http-summary`), 서비스 OTLP 로그·트레이스·지표(`POST /otlp/v1/{logs,traces,metrics}`), 장애 조회, `/livez`, `/readyz`, `/metrics` |
 | `app/otlp.py` | OTLP 수신. 리소스 묶음 검사, 2차 마스킹, `inf_telemetry`(기록), `inf_telemetry_batch`(넘길 원본) 저장 |
+| `app/guardrail.py` | 받은 로그와 트레이스를 저장하기 전에 보안팀 가드레일로 한 번 더 가린다. 실패하면 저장하지 않고 503 |
 | `app/otlp_forward.py` | api 안의 스레드. 넘길 원본을 Prometheus OTLP 수신기(지표)와 Loki push API(로그, stdout JSON 모양)로 보낸다 |
 | `app/events.py`, `app/ingest.py` | 공통 이벤트를 stdout 에 남기는 쪽과, 통합 API 에서 검사해 원본(`sec_event`, `inf_service_event`)과 장애 히스토리에 넣고 세는 쪽. 저장이 실패해도 로그를 다시 보내면 같은 행이 된다 |
 | `app/records.py`, `app/api_client.py`, `app/auth.py` | worker 와 승인 봇이 저장하는 주소와 그것을 부르는 쪽, 프로그램별 토큰(매무새 포함) |

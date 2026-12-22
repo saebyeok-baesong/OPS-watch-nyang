@@ -6,6 +6,7 @@ from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from app.events import Environment
+from app.guardrail import Mode
 
 
 class Settings(BaseSettings):
@@ -74,6 +75,13 @@ class Settings(BaseSettings):
     prometheus_url: str = ""
     # 매무새 stdout 수집을 끄기 전에는 Loki 에 같은 줄이 두 번 들어가 끈다(SPEC service-otlp.md 옮기는 순서 4)
     otlp_logs_to_loki: bool = False
+
+    # 받은 OTLP 로그와 트레이스를 저장하기 전에 가리는 가드레일. 비우면 app/otlp.py 의 규칙으로만 가린다
+    guardrail_url: str = ""
+    # deep 은 이름과 주소도 가린다. 가드레일 Pod 에 GUARDRAIL_ENABLE_ML=true 가 있어야 한다
+    guardrail_mode: Mode = "fast"
+    # 요청 하나에 쓰는 시간. 넘으면 503 이다. 매무새 전송 제한 시간(10초)보다 짧아야 같은 기록이 두 번 저장되지 않는다
+    guardrail_timeout_sec: float = 1.5
 
     # 와치냥 웹에 장애 알림을 보내는 곳(SERVICE-watch-nyang 백엔드). 비우면 보내지 않는다. 서명 비밀값이 함께 있어야 한다
     web_notify_url: str = ""
