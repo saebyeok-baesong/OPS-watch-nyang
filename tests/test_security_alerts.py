@@ -58,7 +58,7 @@ def test_detect_preserves_existing_rules_and_supports_v3_rules():
 def test_security_incident_card_respects_discord_limits_and_colors():
     huge = "가" * 5000
     inc = {
-        "incident_id": "INC-20261222-001",
+        "incident_id": "SEC-20261222-001",
         "service": "external",
         "title": f"비인가 권한 상승 성공 {huge}",
         "rule_id": "ACC-01",
@@ -117,10 +117,10 @@ class _StubDiscord:
 def test_notifier_posts_p1_p2_once_and_retries_when_discord_fails():
     now = datetime(2026, 12, 22, 3, 0, tzinfo=timezone.utc)
     store = _MemorySecStore([
-        {"incident_id": "INC-20261222-001", "service": "external", "title": "권한 상승", "rule_id": "ACC-01",
+        {"incident_id": "SEC-20261222-001", "service": "external", "title": "권한 상승", "rule_id": "ACC-01",
          "severity": "P1", "block_scope": "ACCOUNT", "response_level": "L5", "detected_at": now,
          "notify_sla_minutes": 30, "auto_action_summary": "세션 폐기", "detail_body": {}},
-        {"incident_id": "INC-20261222-002", "service": "external", "title": "인젝션 차단", "rule_id": "LLM-02",
+        {"incident_id": "SEC-20261222-002", "service": "external", "title": "인젝션 차단", "rule_id": "LLM-02",
          "severity": "P3", "block_scope": "JOB", "response_level": "L3", "detected_at": now,
          "notify_sla_minutes": 1440, "auto_action_summary": "차단 유지", "detail_body": {}},
     ])
@@ -133,7 +133,7 @@ def test_notifier_posts_p1_p2_once_and_retries_when_discord_fails():
 
     # 2) 복구 후 P1 만 1회 발송(P3 제외)
     discord.fail = False
-    assert notifier.tick(now) == ["INC-20261222-001"]
+    assert notifier.tick(now) == ["SEC-20261222-001"]
     assert len(discord.posts) == 1 and discord.posts[0][0] == "C-SEC"
     assert "ACC-01" in discord.posts[0][1]["embeds"][0]["title"]
 
@@ -145,19 +145,19 @@ def test_notifier_posts_p1_p2_once_and_retries_when_discord_fails():
 def test_notifier_marks_notified_when_discord_disabled():
     now = datetime(2026, 12, 22, 3, 0, tzinfo=timezone.utc)
     store = _MemorySecStore([
-        {"incident_id": "INC-20261222-001", "service": "external", "title": "해시 위변조", "rule_id": "RPT-01",
+        {"incident_id": "SEC-20261222-001", "service": "external", "title": "해시 위변조", "rule_id": "RPT-01",
          "severity": "P1", "block_scope": "JOB", "response_level": "L5", "detected_at": now,
          "notify_sla_minutes": 30, "auto_action_summary": "차단", "detail_body": {}},
     ])
     notifier = SecurityIncidentNotifier(store, _StubDiscord(enabled=False), _redis(), "C-SEC", ("P1", "P2"))
-    assert notifier.tick(now) == ["INC-20261222-001"]
+    assert notifier.tick(now) == ["SEC-20261222-001"]
     assert notifier.tick(now) == []
 
 
 def test_mark_notified_endpoint_allows_only_worker_token():
     now = datetime(2026, 12, 22, 3, 0, tzinfo=timezone.utc)
     store = _MemorySecStore([
-        {"incident_id": "INC-20261222-001", "service": "external", "title": "유출 차단", "rule_id": "LLM-03",
+        {"incident_id": "SEC-20261222-001", "service": "external", "title": "유출 차단", "rule_id": "LLM-03",
          "severity": "P1", "block_scope": "JOB", "response_level": "L5", "detected_at": now,
          "notify_sla_minutes": 30, "auto_action_summary": "차단", "detail_body": {}},
     ])
@@ -178,25 +178,25 @@ def test_mark_notified_endpoint_allows_only_worker_token():
 
     for bad_token in ("", "a-tok", "m-tok", "e-tok", "f-tok"):
         headers = {"Authorization": f"Bearer {bad_token}"} if bad_token else {}
-        resp = client.put("/api/v1/security/incidents/INC-20261222-001/notified", headers=headers)
+        resp = client.put("/api/v1/security/incidents/SEC-20261222-001/notified", headers=headers)
         assert resp.status_code == 401
 
     ok = client.put(
-        "/api/v1/security/incidents/INC-20261222-001/notified",
+        "/api/v1/security/incidents/SEC-20261222-001/notified",
         headers={"Authorization": "Bearer w-tok"},
         json={"notified_at": now.isoformat()},
     )
     assert ok.status_code == 200
-    assert "INC-20261222-001" in store.notified
+    assert "SEC-20261222-001" in store.notified
 
     missing = client.put(
-        "/api/v1/security/incidents/INC-20261222-999/notified",
+        "/api/v1/security/incidents/SEC-20261222-999/notified",
         headers={"Authorization": "Bearer w-tok"},
     )
     assert missing.status_code == 404
 
 
-def _p1(incident_id: str = "INC-20261222-001") -> dict:
+def _p1(incident_id: str = "SEC-20261222-001") -> dict:
     return {"incident_id": incident_id, "service": "external", "title": "권한 상승", "rule_id": "ACC-01",
             "severity": "P1", "block_scope": "ACCOUNT", "response_level": "L5",
             "detected_at": datetime(2026, 12, 22, 3, 0, tzinfo=timezone.utc),
@@ -216,7 +216,7 @@ def test_two_workers_post_each_incident_once():
     first = SecurityIncidentNotifier(store, discord, redis, "C-SEC")
     second = SecurityIncidentNotifier(store, discord, redis, "C-SEC")
 
-    assert first.tick(now) == ["INC-20261222-001"]
+    assert first.tick(now) == ["SEC-20261222-001"]
     assert second.tick(now) == []
     assert first.tick(now) == []
     assert len(discord.posts) == 1
@@ -229,7 +229,7 @@ class _MarkFailsStore(_StaleSecStore):
 
 def test_posted_but_unmarked_incident_is_not_reposted_and_others_continue():
     now = datetime(2026, 12, 22, 3, 0, tzinfo=timezone.utc)
-    store, discord = _MarkFailsStore([_p1("INC-20261222-001"), _p1("INC-20261222-002")]), _StubDiscord()
+    store, discord = _MarkFailsStore([_p1("SEC-20261222-001"), _p1("SEC-20261222-002")]), _StubDiscord()
     notifier = SecurityIncidentNotifier(store, discord, _redis(), "C-SEC")
 
     assert notifier.tick(now) == []
@@ -245,5 +245,5 @@ def test_failed_post_releases_claim_for_other_worker():
     healthy = SecurityIncidentNotifier(store, healthy_discord, redis, "C-SEC")
 
     assert failing.tick(now) == []
-    assert healthy.tick(now) == ["INC-20261222-001"]
+    assert healthy.tick(now) == ["SEC-20261222-001"]
     assert len(healthy_discord.posts) == 1
