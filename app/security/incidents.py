@@ -1,7 +1,7 @@
 """보안 사건(OPS #13). 통합 API 가 검사를 마친 이벤트 중 규칙에 맞는 것마다 사건을 하나 만든다.
 
 사건 여부와 심각도는 규칙이 정한다. 같은 탐지 이벤트를 다시 받아도 사건은 하나다(detection_event_id).
-사건 번호는 INC-YYYYMMDD-NNN 이고 날짜는 한국 시간이다. 장애 번호 INF- 와 같다.
+사건 번호는 SEC-YYYYMMDD-NNN 이고 날짜는 한국 시간이다. 장애 번호 INF- 와 같다.
 A- 규칙은 매무새의 것으로 SERVICE app/audit/service.py RULE_CATALOG 와 값이 같다. W- 규칙은 와치냥 자신의 것이다.
 AUTH-/ACC-/LLM-/RPT- 규칙은 보안팀 WatchNyang v3 기본 룰셋(14종) 사건화 규칙이다.
 """
@@ -144,8 +144,8 @@ class SecIncidentStore(SecIncidentReader):
             day = d.detected_at.astimezone(KST).strftime("%Y%m%d")
             n = conn.execute(
                 "SELECT coalesce(max(split_part(incident_id, '-', 3)::int), 0) + 1 AS n FROM sec_incident_info WHERE incident_id LIKE %s",
-                (f"INC-{day}-%",)).fetchone()["n"]
-            incident_id = f"INC-{day}-{n:03d}"
+                (f"SEC-{day}-%",)).fetchone()["n"]
+            incident_id = f"SEC-{day}-{n:03d}"
             conn.execute(
                 """INSERT INTO sec_incident_info (incident_id, service, title, rule_id, rule_name, severity, block_scope,
                                                   response_level, owner_name, detected_at, notify_sla_minutes, detection_event_id)

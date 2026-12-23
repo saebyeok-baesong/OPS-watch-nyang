@@ -4,9 +4,12 @@ import json
 import uuid
 
 import pytest
+from alembic import command
+from alembic.config import Config
 
 from app.approvals import handle_click
-from tests.conftest import INFRA_ROLE, MAEMUSAE_TOKEN, ROOT
+from app.db import MIGRATIONS, connect
+from tests.conftest import INFRA_ROLE, MAEMUSAE_TOKEN, ROOT, settings
 from tests.test_ingest import post  # noqa: F401 - fixture
 from tests.test_rollback import with_proposal
 
@@ -30,9 +33,9 @@ def incidents(c) -> list[dict]:
 
 def test_account_lock_opens_one_incident_however_often_it_arrives(post, system):  # noqa: F811
     locked = security_event()
-    assert post(locked, headers=MAEMUSAE_TOKEN).json()["opened"] == ["INC-20261130-001"]
+    assert post(locked, headers=MAEMUSAE_TOKEN).json()["opened"] == ["SEC-20261130-001"]
     assert post(locked, locked, headers=MAEMUSAE_TOKEN).json()["opened"] == []
-    assert incidents(system) == [{"incident_id": "INC-20261130-001", "service": "maemusae-api", "rule_id": "A-01",
+    assert incidents(system) == [{"incident_id": "SEC-20261130-001", "service": "maemusae-api", "rule_id": "A-01",
                                   "severity": "P4", "status": "detected", "data_exposure": "unknown",
                                   "entry_type": "detection", "audit_event_id": locked["event_id"]}]
 
@@ -57,7 +60,7 @@ def test_refresh_token_reuse_is_p2(post, system):  # noqa: F811
 def test_numbers_follow_the_korean_date(post, system):  # noqa: F811
     resp = post(security_event("2026-11-30T14:59:59.000Z"), security_event("2026-11-30T15:00:00.000Z"),
                 security_event("2026-11-30T16:00:00.000Z"), headers=MAEMUSAE_TOKEN)
-    assert resp.json()["opened"] == ["INC-20261130-001", "INC-20261201-001", "INC-20261201-002"]
+    assert resp.json()["opened"] == ["SEC-20261130-001", "SEC-20261201-001", "SEC-20261201-002"]
 
 
 def test_another_service_cannot_claim_to_be_maemusae(post, system):  # noqa: F811
@@ -72,3 +75,21 @@ def test_unauthorized_rollback_click_opens_an_incident(system, github):
     handle_click(system.approvals, "inc1", "U-DEV", ["R-FULLSTACK"], "C", "M")
     handle_click(system.approvals, "inc1", "U-ALICE", [INFRA_ROLE], "C", "M")
     assert [(r["service"], r["rule_id"], r["severity"]) for r in incidents(system)] == [("watchnyang-ops-approvals", "W-01", "P3")]
+
+
+def alembic() -> Config:
+    cfg = Config(str(ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(MIGRATIONS / "security"))
+    cfg.attributes["connect"] = lambda: connect(settings(), options="-c search_path=security,public")
+    return cfg
+
+
+def test_old_inc_numbers_become_sec_and_numbering_continues(post, system):  # noqa: F811
+    post(security_event(), security_event(), headers=MAEMUSAE_TOKEN)
+    try:
+        command.downgrade(alembic(), "s0004")
+        assert [r["incident_id"] for r in incidents(system)] == ["INC-20261130-001", "INC-20261130-002"]
+    finally:
+        command.upgrade(alembic(), "head")
+    assert [r["incident_id"] for r in incidents(system)] == ["SEC-20261130-001", "SEC-20261130-002"]
+    assert post(security_event(), headers=MAEMUSAE_TOKEN).json()["opened"] == ["SEC-20261130-003"]

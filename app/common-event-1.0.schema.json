@@ -105,7 +105,7 @@
         "string",
         "null"
       ],
-      "pattern": "^(INC|INF)-[0-9]{8}-[0-9]{2,3}$"
+      "pattern": "^(INF|SEC)-[0-9]{8}-[0-9]{2,3}$"
     },
     "actor": {
       "type": "object",
