@@ -16,6 +16,7 @@ from app.core.queue import IncidentQueue
 from app.core.store import IncidentStore
 from app.db import checkpointer, make_pool
 from app.discord.client import DiscordClient
+from app.event_reads import EventReader
 from app.events import EventLog
 from app.guardrail import Guardrail
 from app.incident_metrics import MetricsSaver
@@ -123,6 +124,10 @@ class ApiContainer(Container):
     @cached_property
     def traces(self) -> TraceReader:
         return TraceReader(self.db)
+
+    @cached_property
+    def event_reads(self) -> EventReader:
+        return EventReader(self.db)
 
     def forwards(self, signal: str) -> bool:
         """받은 신호를 Prometheus, Loki 로 넘기는지. 트레이스는 Tempo 를 두기 전까지 DB 에만 둔다."""
