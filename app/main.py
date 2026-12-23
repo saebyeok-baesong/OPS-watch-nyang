@@ -17,6 +17,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, s
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST
+from pydantic import AwareDatetime
 from redis.exceptions import RedisError
 
 from app import records
@@ -25,6 +26,8 @@ from app.auth import Caller, allow, get_container
 from app.container import ApiContainer
 from app.core.fingerprint import fingerprint
 from app.deploys import ImagesFileError, deploy_from_history
+from app.event_reads import (EVENTS_MAX, LOGS_MAX, Category, EventsPage, IncidentNo, InvalidRead, Level, LogsPage, Severity,
+                             Term, TraceId, Window)
 from app.events import Event
 from app.guardrail import GuardrailError
 from app.incident import AnalyzeJob, Deploy, Evidence, Incident, ResolvedJob
@@ -169,6 +172,10 @@ def create_app(container: ApiContainer | None = None) -> FastAPI:
     def guardrail_unavailable(_request: Request, e: GuardrailError) -> JSONResponse:
         log.error("guardrail: %s", e)
         return JSONResponse({"detail": "guardrail unavailable"}, status.HTTP_503_SERVICE_UNAVAILABLE)
+
+    @app.exception_handler(InvalidRead)
+    def invalid_read(_request: Request, e: InvalidRead) -> JSONResponse:
+        return JSONResponse({"detail": str(e)}, status.HTTP_422_UNPROCESSABLE_CONTENT)
 
     @app.get("/livez")
     def livez() -> dict:
@@ -358,6 +365,25 @@ def create_app(container: ApiContainer | None = None) -> FastAPI:
         if service not in SERVICES:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown service")
         return c.traces.daily(day, service, datetime.now(timezone.utc))
+
+    @app.get("/api/v1/events", dependencies=[Depends(allow("fullstack"))])
+    def list_events(start: AwareDatetime, end: AwareDatetime, category: list[Category] | None = Query(None),
+                    service: list[Term] | None = Query(None), level: list[Level] | None = Query(None),
+                    event_name: Term | None = None, incident_id: IncidentNo | None = None,
+                    limit: int = Query(50, ge=1, le=200), cursor: str | None = None,
+                    c: ApiContainer = Depends(get_container)) -> EventsPage:
+        return c.event_reads.events(Window.of(start, end, EVENTS_MAX), limit, cursor, category, service, level, event_name,
+                                    incident_id)
+
+    @app.get("/api/v1/logs", dependencies=[Depends(allow("fullstack"))])
+    def list_logs(start: AwareDatetime, end: AwareDatetime, service: str = "maemusae-api",
+                  severity: list[Severity] | None = Query(None), request_id: Term | None = None, trace_id: TraceId | None = None,
+                  limit: int = Query(50, ge=1, le=200), cursor: str | None = None,
+                  c: ApiContainer = Depends(get_container)) -> LogsPage:
+        if service not in SERVICES:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown service")
+        return c.event_reads.logs(Window.of(start, end, LOGS_MAX), datetime.now(timezone.utc), limit, service, cursor, severity,
+                                  request_id, trace_id)
 
     @app.get("/api/v1/incidents/{incident_id}/metrics", dependencies=[Depends(allow("fullstack"))])
     def get_incident_metrics(incident_id: str, c: ApiContainer = Depends(get_container)) -> IncidentMetrics:

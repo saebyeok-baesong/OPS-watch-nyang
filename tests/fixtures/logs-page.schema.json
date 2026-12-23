@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "로그 줄 목록 한 쪽",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "service",
+    "start",
+    "end",
+    "expired",
+    "logs",
+    "next_cursor"
+  ],
+  "properties": {
+    "service": {
+      "type": "string",
+      "minLength": 1
+    },
+    "start": {
+      "$ref": "#/$defs/time"
+    },
+    "end": {
+      "$ref": "#/$defs/time"
+    },
+    "expired": {
+      "type": "boolean"
+    },
+    "logs": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "log_id",
+          "time",
+          "severity",
+          "logger",
+          "container",
+          "body",
+          "request_id",
+          "trace_id",
+          "span_id",
+          "attrs"
+        ],
+        "properties": {
+          "log_id": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "time": {
+            "$ref": "#/$defs/time"
+          },
+          "severity": {
+            "type": "string",
+            "minLength": 1
+          },
+          "logger": {
+            "type": "string"
+          },
+          "container": {
+            "type": "string"
+          },
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "request_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1
+          },
+          "trace_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "span_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9a-f]{16}$"
+          },
+          "attrs": {
+            "type": "object",
+            "propertyNames": {
+              "not": {
+                "enum": [
+                  "request_id",
+                  "client.address",
+                  "user_agent.original"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "next_cursor": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    }
+  },
+  "$defs": {
+    "time": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$"
+    }
+  }
+}
