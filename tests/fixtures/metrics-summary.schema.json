@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "HTTP 지표 요약",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["service", "start", "end", "step_sec", "expired", "computed_at", "total", "series", "routes"],
+  "properties": {
+    "service": { "type": "string", "minLength": 1 },
+    "start": { "$ref": "#/$defs/time" },
+    "end": { "$ref": "#/$defs/time" },
+    "step_sec": { "enum": [60, 300, 3600, 86400] },
+    "expired": { "type": "boolean" },
+    "computed_at": { "$ref": "#/$defs/time" },
+    "total": { "$ref": "#/$defs/stat" },
+    "series": { "type": "array", "minItems": 1, "maxItems": 1440, "items": { "$ref": "#/$defs/stat" } },
+    "routes": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["method", "route", "status_code", "requests"],
+        "properties": {
+          "method": { "type": ["string", "null"] },
+          "route": { "type": ["string", "null"] },
+          "status_code": { "type": ["integer", "null"], "minimum": 100, "maximum": 599 },
+          "requests": { "type": "integer", "minimum": 1 }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "time": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$" },
+    "stat": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start", "end", "requests", "server_errors", "error_rate", "p50_ms", "p95_ms"],
+      "properties": {
+        "start": { "$ref": "#/$defs/time" },
+        "end": { "$ref": "#/$defs/time" },
+        "requests": {},
+        "server_errors": {},
+        "error_rate": {},
+        "p50_ms": {},
+        "p95_ms": {}
+      },
+      "oneOf": [
+        {
+          "title": "데이터 없음",
+          "properties": {
+            "requests": { "type": "null" }, "server_errors": { "type": "null" }, "error_rate": { "type": "null" },
+            "p50_ms": { "type": "null" }, "p95_ms": { "type": "null" }
+          }
+        },
+        {
+          "title": "요청 0건",
+          "properties": {
+            "requests": { "const": 0 }, "server_errors": { "const": 0 }, "error_rate": { "type": "null" },
+            "p50_ms": { "type": "null" }, "p95_ms": { "type": "null" }
+          }
+        },
+        {
+          "title": "요청 있음",
+          "properties": {
+            "requests": { "type": "integer", "minimum": 1 },
+            "server_errors": { "type": "integer", "minimum": 0 },
+            "error_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+            "p50_ms": { "type": ["number", "null"], "minimum": 0 },
+            "p95_ms": { "type": ["number", "null"], "minimum": 0 }
+          }
+        }
+      ]
+    }
+  }
+}

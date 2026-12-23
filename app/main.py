@@ -32,6 +32,7 @@ from app.events import Event
 from app.guardrail import GuardrailError
 from app.incident import AnalyzeJob, Deploy, Evidence, Incident, ResolvedJob
 from app.incident_metrics import IncidentMetrics, compute
+from app.metric_reads import MetricsSummary, window_of
 from app.otlp import InvalidRequest, SignalName, receive, response
 from app.traces import SERVICES, DailyTraces, IncidentTraces, Trace
 from app.ingest import CALLER_SERVICE, ORIGIN_SERVICE, EventBatch, HttpSummary, InvalidEvent, check
@@ -384,6 +385,13 @@ def create_app(container: ApiContainer | None = None) -> FastAPI:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown service")
         return c.event_reads.logs(Window.of(start, end, LOGS_MAX), datetime.now(timezone.utc), limit, service, cursor, severity,
                                   request_id, trace_id)
+
+    @app.get("/api/v1/metrics/summary", dependencies=[Depends(allow("fullstack"))])
+    def metrics_summary(start: AwareDatetime, end: AwareDatetime, step: int = 3600, service: str = "maemusae-api",
+                        c: ApiContainer = Depends(get_container)) -> MetricsSummary:
+        if service not in SERVICES:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown service")
+        return c.metric_reads.summary(window_of(start, end, step), step, service, datetime.now(timezone.utc))
 
     @app.get("/api/v1/incidents/{incident_id}/metrics", dependencies=[Depends(allow("fullstack"))])
     def get_incident_metrics(incident_id: str, c: ApiContainer = Depends(get_container)) -> IncidentMetrics:
