@@ -20,19 +20,16 @@ Route = tuple[str | None, str | None, int | None]  # method, route, status_code
 
 
 class Sample(NamedTuple):
-    """계열 하나의 누적 표본. 계열은 Pod, 메서드, 경로, 응답 코드, 시작 시각으로 가른다."""
+    """계열 하나의 누적 표본과 같은 계열 바로 앞 표본의 값. 계열은 Pod, 메서드, 경로, 응답 코드, 시작 시각으로 가른다."""
 
     time: datetime
-    instance: str
     route: Route
     series_start: datetime
     count: int
     buckets: tuple[int, ...]
     bounds: tuple[float, ...]
-
-    @property
-    def series(self) -> tuple:
-        return self.instance, self.route, self.series_start
+    prev_count: int | None
+    prev_buckets: tuple[int, ...] | None
 
 
 class Stat(BaseModel):
@@ -118,28 +115,23 @@ class Cell:
         return round(bounds[-1] * 1000, 3)
 
 
-def summarize(samples: list[Sample], window: Window, step: int) -> tuple[Cell, list[Cell], dict[Route, int]]:
-    """칸마다 표본과 같은 계열 바로 앞 표본의 차이를 더한다. 차이는 뒤 표본 시각의 칸에 넣는다."""
+def summarize(samples: list[Sample], seen: set[int], window: Window, step: int) -> tuple[Cell, list[Cell], dict[Route, int]]:
+    """칸마다 표본과 바로 앞 표본의 차이를 더한다. 차이는 뒤 표본 시각의 칸에 넣는다. seen 은 표본이 하나라도 있던 칸이다."""
     cells = [Cell() for _ in range(_cells(window, step))]
+    for i in seen:
+        cells[i].seen = True
     routes: dict[Route, int] = defaultdict(int)
-    last: dict[tuple, Sample] = {}
-    for s in sorted(samples, key=lambda s: s.time):
-        before = last.get(s.series)
-        last[s.series] = s
-        if s.time < window.start or s.time >= window.end:
-            continue
-        cell = cells[int((s.time - window.start).total_seconds()) // step]
-        cell.seen = True
-        if before is None:
+    for s in samples:
+        if s.prev_count is None:
             if s.series_start < window.start:  # 구간 전에 생긴 계열인데 앞 표본이 없다. 이 표본은 기준으로만 쓴다
                 continue
             count, buckets = s.count, list(s.buckets)
-        elif s.count < before.count or len(s.buckets) != len(before.buckets):  # 누적이 다시 시작했다
+        elif s.count < s.prev_count or len(s.buckets) != len(s.prev_buckets):  # 누적이 다시 시작했다
             count, buckets = s.count, list(s.buckets)
         else:
-            count, buckets = s.count - before.count, [a - b for a, b in zip(s.buckets, before.buckets)]
+            count, buckets = s.count - s.prev_count, [a - b for a, b in zip(s.buckets, s.prev_buckets)]
         if count:
-            cell.add(s.route, count, buckets, s.bounds)
+            cells[int((s.time - window.start).total_seconds()) // step].add(s.route, count, buckets, s.bounds)
             routes[s.route] += count
     total = Cell()
     for c in cells:
@@ -160,25 +152,37 @@ def window_of(start: datetime, end: datetime, step: int) -> Window:
     return window
 
 
+# 값이 그대로인 표본(대부분)은 DB 에서 걸러 옮기지 않는다. 받은 시각 조건은 오래된 파티션을 건너뛰게 한다
+MATCH = """type = 'metric' AND data->>'service' = %(service)s AND data->>'name' = %(name)s AND time < %(end)s
+           AND received_at >= %(from)s - interval '1 hour'"""
+
+
 class MetricReader:
     def __init__(self, pool: ConnectionPool):
         self.pool = pool
 
     def summary(self, window: Window, step: int, service: str, now: datetime) -> MetricsSummary:
-        q = {"service": service, "name": DURATION, "from": window.start - LOOKBACK, "end": window.end}
+        q = {"service": service, "name": DURATION, "from": window.start - LOOKBACK, "start": window.start, "end": window.end,
+             "step": step}
         with self.pool.connection() as conn:
-            rows = conn.execute(
-                """SELECT time, data->>'instance' AS instance, data->>'start' AS series_start, data->'attrs' AS attrs,
-                          (data->>'count')::bigint AS count, data->'buckets' AS buckets, data->'bounds' AS bounds
-                   FROM inf_telemetry
-                   WHERE type = 'metric' AND data->>'service' = %(service)s AND data->>'name' = %(name)s
-                     AND time >= %(from)s AND time < %(end)s
-                     AND received_at >= %(from)s - interval '1 hour'""", q).fetchall()
-        samples = [Sample(time=r["time"], instance=r["instance"], series_start=datetime.fromisoformat(r["series_start"]),
+            rows = conn.execute(f"""
+                SELECT * FROM (
+                  SELECT time, data->>'start' AS series_start, data->'attrs' AS attrs, (data->>'count')::bigint AS count,
+                         data->'buckets' AS buckets, data->'bounds' AS bounds,
+                         lag((data->>'count')::bigint) OVER w AS prev_count, lag(data->'buckets') OVER w AS prev_buckets
+                  FROM inf_telemetry WHERE {MATCH} AND time >= %(from)s
+                  WINDOW w AS (PARTITION BY data->>'instance', data->>'start', data->'attrs' ORDER BY time)) s
+                WHERE time >= %(start)s AND count IS DISTINCT FROM prev_count""", q).fetchall()
+            seen = {r["cell"] for r in conn.execute(
+                f"""SELECT DISTINCT floor(extract(epoch FROM time - %(start)s) / %(step)s)::int AS cell
+                    FROM inf_telemetry WHERE {MATCH} AND time >= %(start)s""", q)}
+        samples = [Sample(time=r["time"], series_start=datetime.fromisoformat(r["series_start"]),
                           route=(r["attrs"].get("http.request.method"), r["attrs"].get("http.route"),
                                  _int(r["attrs"].get("http.response.status_code"))),
-                          count=r["count"], buckets=tuple(r["buckets"] or ()), bounds=tuple(r["bounds"] or ())) for r in rows]
-        total, cells, routes = summarize(samples, window, step)
+                          count=r["count"], buckets=tuple(r["buckets"] or ()), bounds=tuple(r["bounds"] or ()),
+                          prev_count=r["prev_count"], prev_buckets=None if r["prev_buckets"] is None else tuple(r["prev_buckets"]))
+                   for r in rows]
+        total, cells, routes = summarize(samples, seen, window, step)
         edges = [min(window.start + timedelta(seconds=step * i), window.end) for i in range(len(cells) + 1)]
         ranked = sorted(routes.items(), key=lambda kv: (-kv[1], kv[0][0] is None, kv[0][0] or "", kv[0][1] is None,
                                                         kv[0][1] or "", kv[0][2] or 0))
