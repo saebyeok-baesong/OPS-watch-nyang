@@ -51,9 +51,10 @@ flowchart LR
 | --- | --- |
 | `app/incident.py` | 장애(`Incident`), 근거(`Evidence`), 배포(`Deploy`), 큐 메시지(`AnalyzeJob`, `ResolvedJob`)의 모양 |
 | `app/alerts.py` | Alertmanager payload 파싱과 알림 종류 표 `ALERT_KINDS`. 표 하나가 대상 라벨, 수집할 근거, 롤백 여부를 정한다 |
+| `app/alert_history.py` | Alertmanager 가 Discord 로 보내는 모든 경보를 `inf_alert` 에 남긴다. 장애 접수와 따로 저장한다 |
 | `app/deploys.py` | INFRA `images.yaml` 계약(파싱, 한 줄 바꾸기)과 git 이력에서 직전 배포 찾기 |
 | `app/rollback.py` | 롤백 제안 조건, PR 내용, 승인 처리(권한, 중복, 제안 뒤 변경 확인, PR 열기, PR diff 확인, merge) |
-| `app/main.py` | api 진입점. 알림 webhook, kube-bench 결과 webhook, 공통 이벤트(`POST /api/v1/events`), 서비스 1분 요약(`POST /api/v1/ingest/http-summary`), 서비스 OTLP 로그·트레이스·지표(`POST /otlp/v1/{logs,traces,metrics}`), 장애 조회, `/livez`, `/readyz`, `/metrics` |
+| `app/main.py` | api 진입점. 알림 webhook, 경보 이력 webhook(`POST /api/v1/alerts/history`), kube-bench 결과 webhook, 공통 이벤트(`POST /api/v1/events`), 서비스 1분 요약(`POST /api/v1/ingest/http-summary`), 서비스 OTLP 로그·트레이스·지표(`POST /otlp/v1/{logs,traces,metrics}`), 장애 조회, `/livez`, `/readyz`, `/metrics` |
 | `app/otlp.py` | OTLP 수신. 리소스 묶음 검사, 2차 마스킹, `inf_telemetry`(기록), `inf_telemetry_batch`(넘길 원본) 저장 |
 | `app/guardrail.py` | 받은 로그와 트레이스를 저장하기 전에 보안팀 가드레일로 한 번 더 가린다. 실패하면 저장하지 않고 503 |
 | `app/otlp_forward.py` | api 안의 스레드. 넘길 원본을 Prometheus OTLP 수신기(지표)와 Loki push API(로그, stdout JSON 모양)로 보낸다 |

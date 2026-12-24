@@ -43,6 +43,8 @@ TABLES = {
         "inf_telemetry_batch": "SELECT, INSERT, UPDATE, DELETE",
         # 와치냥 웹에 보낼 장애 알림. 30일 지난 것은 지운다
         "inf_web_notification": "SELECT, INSERT, UPDATE, DELETE",
+        # 경보 이력. 해소되면 해소 시각을 채운다
+        "inf_alert": "SELECT, INSERT, UPDATE",
         # 런북을 고치면 옛 조각을 지운다
         "inf_document": "SELECT, INSERT, UPDATE, DELETE",
         "alembic_version": "SELECT",

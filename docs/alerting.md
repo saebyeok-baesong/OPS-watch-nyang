@@ -135,3 +135,23 @@ inhibit_rules:
 준비 상태 알림이 예외 알림을 막으려면 예외 알림 묶음이 나가기 전(`group_wait` 안)에 준비 상태 알림이 Alertmanager에 와 있어야 합니다. 준비 상태 알림의 `for`를 `group_wait`보다 짧게 둡니다. 거꾸로 해소는 `keep_firing_for`만큼 늦어집니다.
 
 `ops-api.ops.svc`는 예시입니다. OPS를 올리는 namespace와 Service 이름에 맞춥니다. 토큰 값은 OPS의 `ALERTMANAGER_TOKEN`과 같습니다.
+
+## 경보 이력
+
+Alertmanager 가 Discord 로 보내는 경보는 모두 `POST /api/v1/alerts/history`(토큰은 `ALERTMANAGER_TOKEN`)로도 보내 `inf_alert` 에 남깁니다. `/api/v1/alerts/alertmanager` 로 보내면 모르는 경보도 장애로 접수해 AI 분석까지 하므로 주소를 나눕니다.
+
+- `continue: true` 를 붙인 경로를 보안 경로보다 앞에 둡니다. 뒤에 두면 보안 경보가 빠집니다.
+- `Watchdog`, `InfoInhibitor`, `severity="info"`, 다른 경보에 막힌 경보는 Discord 처럼 남지 않습니다.
+- 지문과 시작 시각이 같으면 한 행입니다. 해소되면 그 행의 `alert_resolved_at` 을 채웁니다.
+- RDS 이벤트와 CloudWatch 경보는 Lambda 가 Discord 로 바로 보내서 이 표에 없습니다.
+- 통합 API 가 멈춘 동안의 경보는 Alertmanager 가 다시 보낼 때 저장됩니다. 복구 전에 해소된 경보는 빠질 수 있습니다.
+
+장애와는 지문과 시작 시각으로 잇습니다.
+
+```sql
+SELECT a.alert_fired_at, a.alert_name, a.alert_message, a.alert_resolved_at, i.display_id
+FROM infra_incident.inf_alert a
+LEFT JOIN infra_incident.inf_incident_info i
+  ON i.alert_fingerprint = a.alert_fingerprint AND i.alert_started_at = a.alert_fired_at
+ORDER BY a.alert_fired_at DESC;
+```
