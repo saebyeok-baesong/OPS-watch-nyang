@@ -10,6 +10,7 @@ from typing import Any
 
 import httpx
 
+from app.alert_history import AlertHistory
 from app.api_client import ApprovalIncidents, OpsApi, WorkerIncidents, WorkerSecIncidents, WorkerSecurity
 from app.config import Settings, get_settings
 from app.core.queue import IncidentQueue
@@ -99,6 +100,10 @@ class ApiContainer(Container):
     @cached_property
     def store(self) -> IncidentStore:
         return IncidentStore(self.db)
+
+    @cached_property
+    def alert_history(self) -> AlertHistory:
+        return AlertHistory(self.db)
 
     @cached_property
     def prometheus(self) -> PrometheusClient | None:

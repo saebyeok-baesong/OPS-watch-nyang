@@ -247,6 +247,11 @@ def create_app(container: ApiContainer | None = None) -> FastAPI:
             accepted.append(incident_id)
         return {"accepted": accepted, "deduplicated": deduplicated, "already_open": already_open, "resolved": resolved}
 
+    @app.post("/api/v1/alerts/history", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(allow("alertmanager"))])
+    def alert_history(payload: AlertmanagerPayload, c: ApiContainer = Depends(get_container)) -> None:
+        """Alertmanager 가 Discord 로 보내는 모든 경보를 이력으로 남긴다. 장애를 만들거나 분석하지 않는다."""
+        c.alert_history.save(payload.alerts)
+
     @app.post("/api/v1/events")
     def ingest_events(batch: EventBatch, sender: Caller = Depends(allow("worker", "approvals", "maemusae", "external")),
                       c: ApiContainer = Depends(get_container)) -> dict:

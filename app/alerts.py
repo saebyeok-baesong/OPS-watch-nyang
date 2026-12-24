@@ -70,9 +70,12 @@ class Alert(BaseModel):
         return self.labels.get("namespace", "")
 
     @property
+    def text(self) -> str:
+        return self.annotations.get("summary") or self.annotations.get("description") or self.name
+
+    @property
     def summary(self) -> str:
-        text = self.annotations.get("summary") or self.annotations.get("description") or self.name
-        return f"[{self.name}] {text}"
+        return f"[{self.name}] {self.text}"
 
 
 class AlertmanagerPayload(BaseModel):
